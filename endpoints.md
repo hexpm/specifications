@@ -4,7 +4,7 @@ The Hex API has two endpoints: an HTTP API, which is used for all administrative
 
 ## HTTP API
 
-See [apiary.apib](https://github.com/hexpm/specifications/blob/master/apiary.apib) file at the root of this repository.
+See the [HTTP API documentation](./http_api.md).
 
 ## Repository
 

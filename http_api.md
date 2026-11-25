@@ -1,3 +1,3 @@
 # HTTP API
 
-The documentation for the HTTP API can be found in the [apiary.apib](https://github.com/hexpm/specifications/blob/master/apiary.apib) file at the root of this repository. It follows the [API Blueprint](https://github.com/apiaryio/api-blueprint) format and at Apiary a [nicely formatted version](http://docs.hexpm.apiary.io/) can be found.
+The HTTP API is documented at <https://hexpm.github.io/specifications/>. The [OpenAPI](https://spec.openapis.org/oas/v3.0.3.html) specification behind it is generated from the hex.pm implementation and lives in [hexpm/hexpm](https://github.com/hexpm/hexpm/blob/main/priv/openapi.json).
