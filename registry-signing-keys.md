@@ -4,7 +4,7 @@ The registry is signed with one RSA key whose public half is compiled into Hex, 
 
 This design replaces that key with three tiers of keys:
 
-- Root keys, which clients trust. A root key signs a list of intermediate keys.
+- Root keys, which clients trust. Two root keys together sign a list of intermediate keys.
 - An intermediate key, which signs a list of signing keys.
 - Signing keys, which sign the registry files.
 
@@ -35,7 +35,7 @@ The document has these parts:
 
 | Tier | Signs | Held in | Replaced by |
 |---|---|---|---|
-| Root keys, two | The intermediate key list | One YubiKey 5 each, offline | A client release |
+| Root keys, two, later three | The intermediate key list, two of them together | One YubiKey 5 each, offline | A client release |
 | Intermediate key | The signing key list | Cloud KMS HSM, in a Google Cloud project of its own | A root key |
 | Signing keys | The registry files | Cloud KMS, in the hexpm project | The intermediate key |
 | Freshness key | The freshness header | The secret store of the Fastly `repo` service | The intermediate key |
@@ -62,7 +62,9 @@ flowchart TD
 
 A client accepts a registry file only if it can follow these signatures from a root key that it trusts to the file.
 
-**Root keys.** The root keys are compiled into clients and sign only the intermediate key list. There are two root keys. Each one is generated on its own YubiKey 5 in a PIV slot and never leaves it. PIV attestation proves that the key was generated on the device. Each YubiKey has firmware 5.7.0 or later. With earlier firmware, someone who has the device and laboratory equipment can extract an ECDSA private key (EUCLEAK, Yubico advisory YSA-2024-03). The firmware of a YubiKey can't be updated, so a device with earlier firmware can't be used. A different person holds each YubiKey, and the YubiKeys are offline except when a list is signed. One root signature is enough for a list, so losing one YubiKey leaves the other. The second root key is a backup. It isn't a second approval, because each holder can sign a list alone. After a loss the remaining root key signs alone, and a replacement key goes into the next client release.
+**Root keys.** The root keys are compiled into clients and sign only the intermediate key list. There are two root keys. Each one is generated on its own YubiKey 5 in a PIV slot and never leaves it. PIV attestation proves that the key was generated on the device. Each YubiKey has firmware 5.7.0 or later. With earlier firmware, someone who has the device and laboratory equipment can extract an ECDSA private key (EUCLEAK, Yubico advisory YSA-2024-03). The firmware of a YubiKey can't be updated, so a device with earlier firmware can't be used. Each YubiKey is kept in a different place, and the YubiKeys are offline and apart except when a list is signed.
+
+A list needs the signatures of two different root keys, the **root threshold**, so someone who steals one YubiKey can't sign a list. hex.pm starts with two root keys and adds a third in a later client release. A list signed by the first two satisfies clients of both releases, so nothing changes for a client when the third key arrives. With three keys, losing one YubiKey leaves two that can sign. Until then losing one leaves none: the published list stays valid until it expires, and every client needs a release with new root keys before that.
 
 **Intermediate key.** The intermediate key signs only the signing key list. It's a Cloud KMS HSM key in a Google Cloud project of its own, which no service account of the hexpm projects can access. A root key can replace it without a client release.
 
@@ -207,7 +209,7 @@ This section says what hex.pm does. Another repository that uses root keys follo
 
 | Item | Period |
 |---|---|
-| Intermediate key list | Valid for 12 months, re-signed every 6 months with a YubiKey |
+| Intermediate key list | Valid for 12 months, re-signed every 6 months with two YubiKeys |
 | Signing key list | Valid for 30 days, re-signed every 7 days by a scheduled job |
 | Freshness header | Valid for 24 hours from its signature, which a response gets at most an hour old |
 | Alert for the intermediate key list | Less than 90 days left |
@@ -225,7 +227,7 @@ The intermediate key list holds two sets of keys. `intermediate_keys` are the ke
 
 `version` increases with every new list, so no two lists with different content have the same version.
 
-A root key that the list marks `KEY_ACTIVE` or `KEY_RETIRING` signs the list. During a root roll an old and a new root key both sign it, so clients released before and after the roll can verify it.
+As many root keys as the root threshold sign the list, each one marked `KEY_ACTIVE` or `KEY_RETIRING` in it. During a root roll that many old root keys and that many new ones sign it, so clients released before and after the roll can verify it.
 
 A root key that a list marks `KEY_REVOKED` stays in `root_keys` with that status in every later list. A client would trust the key again if a later list left it out.
 
@@ -267,7 +269,7 @@ A repository that doesn't sign freshness leaves `freshness_keys` empty, and clie
 
 ## Client verification
 
-A repository is configured with either root keys or a single public key. The built-in `hexpm` repository and hex.pm organization repositories use root keys. Repositories added with `mix hex.repo add --root-key PATH` use the given root key. Repositories added with `mix hex.repo add --public-key` keep the single key and today's check of field 2.
+A repository is configured with either root keys or a single public key. The built-in `hexpm` repository and hex.pm organization repositories use root keys. Repositories added with `mix hex.repo add --root-key PATH` use the given root keys, and `--root-threshold N` sets their root threshold, which is 1 without it. Repositories added with `mix hex.repo add --public-key` keep the single key and today's check of field 2.
 
 The rest of this section applies to a repository with root keys. For such a repository a client doesn't read field 2 and doesn't keep hex.pm's old RSA key. A client that accepted field 2 when field 3 is missing would accept files forged with the old key.
 
@@ -295,6 +297,8 @@ An entry that isn't valid is ignored. It isn't an error, and the client continue
 
 **Signed by a set of keys.** A message is signed by a set of keys if at least one of its `signatures` entries is valid for at least one key of the set. Nothing is signed by an empty set. [Signed bytes](#signed-bytes) gives the prefix and the payload of each message.
 
+**Signed by a number of keys of a set.** A message is signed by N keys of a set if N different keys of the set each have a valid `signatures` entry. Two entries by one key count once, and so does a key that is in the set twice.
+
 **Usable key.** A root key is usable if its status is `KEY_ACTIVE` or `KEY_RETIRING`. An intermediate key, a signing key or a freshness key is usable if its status is `KEY_ACTIVE`. A key with any other status isn't usable. That includes an absent status and a status that the client doesn't know. `KEY_RETIRING` has a meaning for root keys only, so any other key with that status isn't usable.
 
 **Valid freshness entry.** An entry of the freshness header is valid for a key and a payload hash if all of these are true:
@@ -318,6 +322,7 @@ A file that the client can't decode raises the same error as a file without a va
 | State | Scope | Start value |
 |---|---|---|
 | Configured root keys | Per repository | Compiled in, or given with `--root-key` |
+| Root threshold: how many trusted root keys have to sign the intermediate key list | Per repository | Compiled in, 2 for hex.pm, or given with `--root-threshold`, 1 without it |
 | `min_version`: the lowest `version` of the intermediate key list that the client accepts | Per repository | Compiled in, or 0 for `--root-key` |
 | Stored intermediate key list, in its signed form | Per set of configured root keys | None |
 | Stored signing key list, in its signed form | Per set of configured root keys | None |
@@ -330,7 +335,7 @@ A client without stored state, such as a CI machine with an empty cache, starts 
 
 A client release sets `min_version` to the version of the newest intermediate key list at the time of the release. If the stored intermediate key list has a `version` below `min_version`, the client deletes both stored lists before it does anything else. This occurs after a client upgrade.
 
-The **trusted root keys** are the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`.
+The **trusted root keys** are the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. A client with fewer trusted root keys than its root threshold accepts no intermediate key list and needs a release with new root keys.
 
 ### Verifying a registry file
 
@@ -410,7 +415,7 @@ newest_intermediate_list():
     if there is a stored list and list.version == stored.version
             and list.payload != stored.payload:
         raise key_list_conflict
-    if list isn't signed by the trusted root keys:
+    if list isn't signed by root_threshold of the trusted root keys:
         raise untrusted_key_list
     if list is expired:
         raise key_list_expired
@@ -520,7 +525,7 @@ A client without stored state, such as a CI machine with an empty cache, fetches
 
 ### Compromised root key
 
-Someone who holds a root key that a client trusts can sign an intermediate key list of their own for that client. A list by the other root key that marks the key `KEY_REVOKED` protects the clients that have stored it. Every other client needs a release with new root keys.
+Someone who holds as many root keys as a client's root threshold can sign an intermediate key list of their own for that client, which for hex.pm is two YubiKeys from two places. One root key isn't enough. A root key that may be in other hands is marked `KEY_REVOKED` in a list that the root threshold of the other root keys signs, which hex.pm can do once it has three. With two, such a key means a release of every client with new root keys.
 
 ### Freshness
 
@@ -555,14 +560,13 @@ The two mirrors that hex.pm documents don't meet these rules today. On 2026-11-2
 | The client rejects metadata with a lower version than the one it trusts | The rollback checks on the key lists |
 | Every root version is kept, and a client follows them to new root keys | Not present. A root roll is a client release. |
 | Snapshot metadata, which ties every file to one state of the repository | Not present. Each response proves its own freshness. |
-| A threshold of signatures per role | Not present. One signature is enough. |
+| A threshold of signatures per role | The root threshold, for the root keys only. One signature is enough for the other lists and for registry files. |
 | A maximum length for every download | Not present |
 
 ### What TUF protects and this design doesn't
 
 - **Freshness signed at the source.** Fastly signs the freshness header, so a stale copy inside Fastly gets a current header. In TUF the repository signs the timestamp.
 - **Root rolls without a client release.** A client trusts only the root keys of its release. In TUF a client follows the root versions to new root keys.
-- **Thresholds.** One root key can sign an intermediate key list alone. TUF can require signatures by more than one key. The `signatures` field can carry more than one signature, so a later version of this design can add a threshold.
 - **Separate online roles.** One set of signing keys signs every registry file. Someone who can sign with a signing key can forge every registry file. TUF can give the timestamp, snapshot and targets roles different keys.
 - **Length limits.** This design sets no maximum size for a file, so a mirror can send a client a file without end. A client can set limits of its own.
 
@@ -585,7 +589,7 @@ A signing key is replaced with the intermediate key:
 
 A compromised key goes through the same three steps. A list that revoked the old key before step 2 finished would make every client that had stored it reject the files not yet rebuilt or still cached at the CDN.
 
-The intermediate key is replaced the same way one tier up. A root key signs an intermediate key list with both intermediate keys active, and the new intermediate key signs the signing key list. Then a root key signs an intermediate key list that revokes the old intermediate key. Clients then drop every signing key list that only the old intermediate key signed. Neither step needs a rebuild.
+The intermediate key is replaced the same way one tier up. The root keys sign an intermediate key list with both intermediate keys active, and the new intermediate key signs the signing key list. Then the root keys sign an intermediate key list that revokes the old intermediate key. Clients then drop every signing key list that only the old intermediate key signed. Neither step needs a rebuild.
 
 The freshness key is replaced like a signing key, without a rebuild. The intermediate key signs a signing key list with both freshness keys active, the Fastly service switches to the new key, and a later list revokes the old one.
 
@@ -593,12 +597,14 @@ No client needs a release for any of these. [Revoked keys](#revoked-keys) gives 
 
 A root key is replaced with a client release:
 
-1. Generate the new root keys. From then on, sign every intermediate key list with an old and a new root key, and list the new root keys as `KEY_ACTIVE`.
+1. Generate the new root keys. From then on, sign every intermediate key list with the root threshold of the old root keys and of the new ones, and list the new root keys as `KEY_ACTIVE`.
 2. Release the clients with the new root keys.
 3. Mark the old root keys `KEY_RETIRING` with a `retires_at` date. Clients released before the roll then print the warning.
 4. At that date, stop signing with the old root keys. A client released before the roll then fails at once if it has no stored lists, and otherwise when its stored signing key list expires, 30 days later at most.
 
-If one YubiKey is lost, the other root key keeps signing, and a replacement key goes into the next client release. If both YubiKeys are lost at the same time, nothing can sign the next intermediate key list, and every client needs a release with new root keys before the last list expires. A compromised root key also requires a release of every client with new root keys.
+A third root key is added without a roll. It goes into a client release with the same root threshold of two, and the first two root keys keep signing, which clients of both releases accept.
+
+With three root keys, a lost YubiKey leaves two that sign, and a replacement key goes into the next client release. If fewer root keys are left than the root threshold, nothing can sign the next intermediate key list, and every client needs a release with new root keys before the last list expires. That is the case after one loss while there are two root keys, and after two losses once there are three.
 
 ## Changes per repository
 
@@ -612,7 +618,7 @@ If one YubiKey is lost, the other root key keeps signing, and a replacement key 
 
 ### hex
 
-Hex vendors the new hex_core, and `Hex.Repo` replaces `@hexpm_public_key` with the root keys. `Hex.Registry.Server` stores the lists, runs the key list update, drops cached entries as described under client verification, and prints the retiring warning. It runs the freshness check on every registry response and stores the payload hash of each cached entry. It also gets error messages for an expired list, a revoked key, a list with an expiry that is too far ahead, and a freshness header that is missing, expired or not valid. `mix hex.repo add` and `mix hex.repo set` get `--root-key PATH`, which configures the repository with a root public key and can be given more than once. `mix hex.registry build` doesn't change.
+Hex vendors the new hex_core, and `Hex.Repo` replaces `@hexpm_public_key` with the root keys. `Hex.Registry.Server` stores the lists, runs the key list update, drops cached entries as described under client verification, and prints the retiring warning. It runs the freshness check on every registry response and stores the payload hash of each cached entry. It also gets error messages for an expired list, a revoked key, a list with an expiry that is too far ahead, and a freshness header that is missing, expired or not valid. `mix hex.repo add` and `mix hex.repo set` get `--root-key PATH`, which configures the repository with a root public key and can be given more than once, and `--root-threshold N`. `mix hex.registry build` doesn't change.
 
 ### hexpm
 
@@ -624,7 +630,7 @@ A job rebuilds every registry file and policy of every repository and purges the
 
 ### hexpm-ops
 
-Terraform creates the signing key in KMS, with permission to sign for the hexpm service account and with data access audit logs. Terraform also creates the Google Cloud project and the KMS key for the intermediate key, and the scheduled job in that project that re-signs the signing key list. That job can write only the `keys/signing` object of the repository bucket. One script signs a changed signing key list with the KMS key, another signs an intermediate key list with a YubiKey. Both verify the result, upload it and purge the CDN. The Fastly `repo` service gets the freshness key in its secret store. It reads the payload hash from the object metadata and adds the header to `200` and `304` responses. An alert fires when the signing key list has less than 14 days left, when the intermediate key list has less than 90 days left, or when a check finds a registry response without a valid freshness header. Staging gets its own root keys, intermediate key, signing key and freshness key, and every step runs there first.
+Terraform creates the signing key in KMS, with permission to sign for the hexpm service account and with data access audit logs. Terraform also creates the Google Cloud project and the KMS key for the intermediate key, and the scheduled job in that project that re-signs the signing key list. That job can write only the `keys/signing` object of the repository bucket. One script signs a changed signing key list with the KMS key, another signs an intermediate key list with two YubiKeys, one after the other. Both verify the result, upload it and purge the CDN. The Fastly `repo` service gets the freshness key in its secret store. It reads the payload hash from the object metadata and adds the header to `200` and `304` responses. An alert fires when the signing key list has less than 14 days left, when the intermediate key list has less than 90 days left, or when a check finds a registry response without a valid freshness header. Staging gets its own root keys, intermediate key, signing key and freshness key, and every step runs there first.
 
 ### Outside the hexpm organization
 
@@ -632,7 +638,7 @@ rebar3 vendors the new hex_core. Gleam needs everything under [Format](#format) 
 
 ## This rotation
 
-1. Check that each YubiKey has firmware 5.7.0 or later, and generate a root key on each one. Create the intermediate key and the new signing key in KMS, and the freshness key in the Fastly secret store. Sign intermediate key list version 1 with a root key and signing key list version 1 with the intermediate key.
+1. Check that each YubiKey has firmware 5.7.0 or later, and generate a root key on each one. Create the intermediate key and the new signing key in KMS, and the freshness key in the Fastly secret store. Sign intermediate key list version 1 with both root keys and signing key list version 1 with the intermediate key.
 2. Merge the specification and release hex_core with the new format and the new verification. `default_config/0` keeps the RSA key in this release.
 3. Publish the key list files. Deploy hexpm so every file carries field 3, with field 2 still signed by the old RSA key. Deploy the Fastly `repo` service so registry responses carry the freshness header. Run the rebuild job and confirm the CDN serves the new files, the key list files and the header. Released clients keep working because they read only field 2.
 4. Tell the operators of the mirrors in the hex.pm documentation what [Mirrors and proxies](#mirrors-and-proxies) requires. Remove a mirror from the documentation if it doesn't meet that before step 5.
