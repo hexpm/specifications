@@ -324,12 +324,12 @@ A file that the client can't decode raises the same error as a file without a va
 | Configured root keys | Per repository | Compiled in, or given with `--root-key` |
 | Root threshold: how many trusted root keys have to sign the intermediate key list | Per repository | Compiled in, 2 for hex.pm, or given with `--root-threshold`, 1 without it |
 | `min_version`: the lowest `version` of the intermediate key list that the client accepts | Per repository | Compiled in, or 0 for `--root-key` |
-| Stored intermediate key list, in its signed form | Per set of configured root keys | None |
-| Stored signing key list, in its signed form | Per set of configured root keys | None |
-| Time of the last key list update | Per set of configured root keys | None |
+| Stored intermediate key list, in its signed form | Per set of configured root keys and root threshold | None |
+| Stored signing key list, in its signed form | Per set of configured root keys and root threshold | None |
+| Time of the last key list update | Per set of configured root keys and root threshold | None |
 | Cached registry entries, with the ETag and the payload hash of each | Per repository | None |
 
-`hexpm` and every `hexpm:ORG` repository have the same configured root keys, so they share the stored lists. Hex keeps the state in its registry cache under `~/.hex`. hex_core takes the stored lists in its config and returns the lists it selected.
+`hexpm` and every `hexpm:ORG` repository have the same configured root keys and root threshold, so they share the stored lists. A client reads the version and the revoked root keys from its stored intermediate key list, so lists that were stored for a lower root threshold aren't the stored lists of a repository with a higher one. Hex keeps the state in its registry cache under `~/.hex`. hex_core takes the stored lists in its config and returns the lists it selected.
 
 A client without stored state, such as a CI machine with an empty cache, starts every command with the start values.
 
