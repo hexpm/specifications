@@ -10,7 +10,7 @@ This design replaces that key with three tiers of keys:
 
 The repository serves both lists as files next to the registry files. Once clients trust the root keys, hex.pm replaces a signing key or an intermediate key by publishing a new list. The Fastly edge also signs a freshness header on every registry response, so a client can tell that the file it receives is one that Fastly served in the last 24 hours.
 
-The names `SignedKeys`, `IntermediateKeys`, `SigningKeys` and "key list", the paths `keys/intermediate` and `keys/signing`, the `Freshness` message and the `x-hex-freshness` header are proposals.
+The names `SignedKeys`, `IntermediateKeys`, `SigningKeys` and "key list", the paths `keys/intermediate` and `keys/signing` and the `x-hex-freshness` header are proposals.
 
 The document has these parts:
 
@@ -141,16 +141,6 @@ message Key {
   optional int64 retires_at = 4;
 }
 
-// Value of the x-hex-freshness response header, base64-encoded
-message Freshness {
-  // Unix time in seconds after which clients reject the response
-  required int64 expires_at = 1;
-  // SHA-256 of Signed.payload of the file in the response
-  required bytes payload_hash = 2;
-  // By freshness keys listed in the signing key list
-  repeated Signature signatures = 3;
-}
-
 enum KeyAlgorithm {
   // Clients skip the key
   KEY_ALGORITHM_UNSPECIFIED = 0;
@@ -174,7 +164,7 @@ A file can carry several signatures, one per signing key hexpm holds. This is ho
 
 The enums are `optional` because protoc-generated proto2 parsers drop an unknown enum value, and a dropped `required` field fails the whole message. Value 0 of each enum is unspecified. A parser that substitutes the default for an absent or unknown value then skips the key or treats it as revoked.
 
-Each signature adds about 110 bytes to a registry file before gzip: a 32-byte key ID, a signature of about 70 bytes and the field headers. A file has one signature, or two while a signing key is replaced. The freshness header is about 200 characters.
+Each signature adds about 110 bytes to a registry file before gzip: a 32-byte key ID, a signature of about 70 bytes and the field headers. A file has one signature, or two while a signing key is replaced. The freshness header is about 190 characters for each key that signs it.
 
 ### Signed bytes
 
@@ -188,7 +178,7 @@ Every signature is over `prefix || payload`. Each tier has its own prefix, so a 
 | Signing key | `versions` | `"hex-registry-versions\n"` | `Signed.payload`, a `Versions` message |
 | Signing key | `packages/NAME` | `"hex-registry-package\n"` | `Signed.payload`, a `Package` message |
 | Signing key | `policies/NAME` | `"hex-registry-policy\n"` | `Signed.payload`, a `Policy` message |
-| Freshness key | Freshness header | `"hex-registry-freshness\n"` | `expires_at` as 8 bytes big-endian, then `payload_hash` |
+| Freshness key | Freshness header | `"hex-registry-freshness\n"` | `expires` as 8 bytes big-endian, then the SHA-256 of `Signed.payload` |
 
 A signing key uses one prefix per kind of resource, and a client verifies a file with the prefix of the resource that it requested. Protobuf decodes the bytes of one message as another message without an error, and `Names` and `Versions` have nearly the same fields. The prefix stops a repository or mirror from serving the signed file of one resource in the place of another.
 
@@ -219,7 +209,7 @@ This section says what hex.pm does. Another repository that uses root keys follo
 |---|---|
 | Intermediate key list | Valid for 12 months, re-signed every 6 months with a YubiKey |
 | Signing key list | Valid for 30 days, re-signed every 7 days by a scheduled job |
-| Freshness header | Valid for 24 hours, signed for each response |
+| Freshness header | Valid for 24 hours from its signature, which a response gets at most an hour old |
 | Alert for the intermediate key list | Less than 90 days left |
 | Alert for the signing key list | Less than 14 days left |
 
@@ -253,9 +243,25 @@ The job makes the intermediate key an online key. Someone who takes over the job
 
 ### Freshness header
 
-The Fastly `repo` service adds the response header `x-hex-freshness` to every `200` and `304` response for a registry file. Its value is a base64-encoded `Freshness` message: an `expires_at` 24 hours ahead, the SHA-256 of the file's `Signed.payload`, and a signature by the freshness key.
+The Fastly `repo` service adds the response header `x-hex-freshness` to every `200` and `304` response for a registry file:
 
-hexpm stores the SHA-256 of the payload as metadata on each registry object in the bucket. The service reads the hash from the bucket's response headers, keeps it with its cached copy and signs when it responds. It streams the body to the client and doesn't read or decode it. A wrong hash in the metadata makes clients reject the file and can't make them accept one. The files in the bucket and their ETags don't change.
+```
+x-hex-freshness: expires=1796300000; key=0f84facb7397...9f6e61e9; sig=MEUCIAr...fyzV
+```
+
+The value is a list of entries separated by commas, one for each freshness key that signs. An entry has three parameters separated by semicolons, in any order:
+
+| Parameter | Value |
+|---|---|
+| `expires` | Unix time in seconds after which clients reject the response, in decimal |
+| `key` | SHA-256 of the key's DER-encoded SubjectPublicKeyInfo, in lowercase hex |
+| `sig` | For `KEY_ALGORITHM_ECDSA_P256_SHA256`, the DER-encoded Ecdsa-Sig-Value, in base64 with padding |
+
+Spaces around a comma, a semicolon and the `=` of a parameter are ignored. A client ignores a parameter that it doesn't know and an entry that it can't parse.
+
+The signature is over the SHA-256 of the file's `Signed.payload`, which the header doesn't carry: a client computes it from the body of a `200` and has it stored for a `304`.
+
+hexpm stores the SHA-256 of the payload as metadata on each registry object in the bucket. The service reads the hash from the bucket's response headers and keeps it with its cached copy. It signs the hash with an `expires` 24 hours ahead and reuses that entry for up to an hour, so a response has an entry with 23 to 24 hours left. It streams the body to the client and doesn't read or decode it. A wrong hash in the metadata makes clients reject the file and can't make them accept one. The files in the bucket and their ETags don't change.
 
 A repository that doesn't sign freshness leaves `freshness_keys` empty, and clients then skip the check.
 
@@ -291,7 +297,15 @@ An entry that isn't valid is ignored. It isn't an error, and the client continue
 
 **Usable key.** A root key is usable if its status is `KEY_ACTIVE` or `KEY_RETIRING`. An intermediate key, a signing key or a freshness key is usable if its status is `KEY_ACTIVE`. A key with any other status isn't usable. That includes an absent status and a status that the client doesn't know. `KEY_RETIRING` has a meaning for root keys only, so any other key with that status isn't usable.
 
-**Expired.** A list or a `Freshness` message is expired if its `expires_at` is lower than or equal to the client's current time.
+**Valid freshness entry.** An entry of the freshness header is valid for a key and a payload hash if all of these are true:
+
+- `key` equals the SHA-256 of the key's `public_key`.
+- The client implements the key's `algorithm`.
+- `sig` verifies over `"hex-registry-freshness\n" || expires || payload hash` with that key and that algorithm, where `expires` is 8 bytes big-endian.
+
+An entry that isn't valid is ignored, like a signature entry.
+
+**Expired.** A list is expired if its `expires_at` is lower than or equal to the client's current time, and an entry of the freshness header if its `expires` is.
 
 **Too far ahead.** A signing key list is too far ahead if its `expires_at` is more than 60 days after the client's current time. The limit is higher than the period that hex.pm uses, so a client clock that is behind by some days causes no error. It bounds how long a list stays valid from the time a client checks it. It doesn't bound the age of the list. The intermediate key list has no such limit, because only a root key can sign it.
 
@@ -436,22 +450,23 @@ check_freshness(response, payload_hash):
         update_key_lists()
     if freshness_keys of the stored signing key list is empty:
         return
-    proof = the Freshness message in the x-hex-freshness header,
-            or raise untrusted_freshness
-    if not signed_by_freshness_key(proof) and not updated_in_this_command:
+    entries = the entries of the x-hex-freshness header,
+              or none without the header
+    if valid_entries(entries, payload_hash) is empty
+            and not updated_in_this_command:
         update_key_lists()
-    if not signed_by_freshness_key(proof):
+    valid = valid_entries(entries, payload_hash)
+    if valid is empty:
         raise untrusted_freshness
-    if proof.payload_hash != payload_hash:
-        raise untrusted_freshness
-    if proof is expired:
+    if every entry in valid is expired:
         raise freshness_expired
 
-signed_by_freshness_key(proof):
+valid_entries(entries, payload_hash):
     list = stored signing key list
     if there is no list or list is expired:
-        return false
-    return proof is signed by the usable keys in list.freshness_keys
+        return none
+    return the entries that are valid for payload_hash
+           and a usable key in list.freshness_keys
 ```
 
 The first update keeps the key lists current for a client whose responses are all `304`. If that update drops the cached entry, the client fetches the file again without an ETag.
@@ -473,8 +488,8 @@ The signing key list is signed, so only the repository can turn the check off by
 | `key_list_expired` | A fetched key list is expired. | See below |
 | `key_list_expiry_too_far` | The signing key list has an `expires_at` more than 60 days ahead. | See below |
 | `untrusted_signature` | A registry file isn't signed by a usable signing key, also after one key list update in this command. | The command fails. |
-| `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header isn't signed by a usable freshness key, or its `payload_hash` isn't the hash of the payload. | The command fails. |
-| `freshness_expired` | The freshness header is expired. | The command fails. |
+| `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no entry that a usable freshness key signed for the hash of the payload. | The command fails. |
+| `freshness_expired` | Every entry of the freshness header that a usable freshness key signed for the payload is expired. | The command fails. |
 | `root_keys_retiring` | No configured root key is `KEY_ACTIVE` in the stored intermediate key list. | Warning. The command continues, and the client verifies with its trusted root keys as before. The message names `retires_at` and tells the user to install a newer release of the client. |
 
 The six key list errors have one of two results. If both lists are stored and neither is expired, the client prints the error as a warning and continues with the stored lists. Otherwise the command fails, because the client has no list to verify a file with.
@@ -524,7 +539,7 @@ The two mirrors that hex.pm documents don't meet these rules today. On 2026-11-2
 
 ### Not measured
 
-- The Fastly service signs a header for every registry response. The cost of that signature hasn't been measured.
+- The cost of the freshness signature on Fastly. A signature took 1.4 ms in a WebAssembly build of the service on a laptop, which is why the service reuses a signed entry for an hour.
 - A publish signs three files and a full rebuild signs every file. The latency per publish and the KMS quota for a rebuild haven't been measured.
 
 ## Comparison with TUF
@@ -536,7 +551,7 @@ The two mirrors that hex.pm documents don't meet these rules today. On 2026-11-2
 | Root metadata, which names the keys of the other roles | The intermediate key list, signed by root keys that are compiled into the client |
 | An offline targets role that delegates to online keys | The intermediate key, which signs the signing key list |
 | Targets metadata, which lists the hash and the length of every target file | `packages/NAME`, which lists the checksums of every release tarball |
-| Timestamp metadata with a short expiry, signed by an online key | The freshness header, signed at the Fastly edge for each response |
+| Timestamp metadata with a short expiry, signed by an online key | The freshness header, signed at the Fastly edge |
 | The client rejects metadata with a lower version than the one it trusts | The rollback checks on the key lists |
 | Every root version is kept, and a client follows them to new root keys | Not present. A root roll is a client release. |
 | Snapshot metadata, which ties every file to one state of the repository | Not present. Each response proves its own freshness. |
@@ -593,7 +608,7 @@ If one YubiKey is lost, the other root key keeps signing, and a replacement key 
 
 ### hex_core
 
-`hex_pb_signed` is regenerated. `hex_registry` signs with a list of signing keys, where a key is a private key or a function that signs. Its functions that sign and verify take the kind of resource. It builds and signs both lists and verifies as above. `hex_repo` fetches the key list files. `hex_core:default_config/0` replaces `repo_public_key` for hex.pm with the root public keys and `min_version`. Custom repositories are configured with root public keys or with `repo_public_key`. `hex_repo` passes the `x-hex-freshness` header to `hex_registry`, which gets the freshness check.
+`hex_pb_signed` is regenerated. `hex_registry` signs with a list of signing keys, where a key is a private key or a function that signs. Its functions that sign and verify take the kind of resource. It builds and signs both lists and verifies as above. `hex_repo` fetches the key list files. `hex_core:default_config/0` replaces `repo_public_key` for hex.pm with the root public keys and `min_version`. Custom repositories are configured with root public keys or with `repo_public_key`. `hex_repo` passes the `x-hex-freshness` header to `hex_registry`, which parses it and gets the freshness check.
 
 ### hex
 
