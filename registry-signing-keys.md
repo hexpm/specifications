@@ -249,15 +249,15 @@ The Fastly `repo` service adds the response header `x-hex-freshness` to every `2
 x-hex-freshness: expires=1796300000; key=0f84facb7397...9f6e61e9; sig=MEUCIAr...fyzV
 ```
 
-The value is a list of entries separated by commas, one for each freshness key that signs. An entry has three parameters separated by semicolons, in any order:
+The value is a list of entries separated by commas, one for each freshness key that signs. The repository sends it as one header field. An entry is a list of parameters separated by semicolons, each a name, `=` and a value. It has each of these three once, in any order:
 
 | Parameter | Value |
 |---|---|
-| `expires` | Unix time in seconds after which clients reject the response, in decimal |
-| `key` | SHA-256 of the key's DER-encoded SubjectPublicKeyInfo, in lowercase hex |
+| `expires` | Unix time in seconds after which clients reject the response: decimal digits only, from 0 to 2^63 - 1 |
+| `key` | SHA-256 of the key's DER-encoded SubjectPublicKeyInfo, as 64 lowercase hex digits |
 | `sig` | For `KEY_ALGORITHM_ECDSA_P256_SHA256`, the DER-encoded Ecdsa-Sig-Value, in base64 with padding |
 
-Spaces around a comma, a semicolon and the `=` of a parameter are ignored. A client ignores a parameter that it doesn't know and an entry that it can't parse.
+Spaces and tabs before and after a comma, a semicolon and the first `=` of a parameter are ignored, and there is no other whitespace. A client ignores a parameter with another name. It ignores an entry that it can't parse: one that lacks one of the three parameters or has one twice, or whose value isn't as the table says.
 
 The signature is over the SHA-256 of the file's `Signed.payload`, which the header doesn't carry: a client computes it from the body of a `200` and has it stored for a `304`.
 
