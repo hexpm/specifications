@@ -76,7 +76,7 @@ The private keys of the root keys, the intermediate key and the signing keys can
 
 The root keys are ECDSA P-384 with SHA-384, and the intermediate, signing and freshness keys are ECDSA P-256 with SHA-256. OTP's `public_key`, ring (which Gleam uses), Cloud KMS and YubiKey PIV support both. A P-256 signature is about 70 bytes and a P-384 signature about 100, where RSA 2048 needs 256. The root keys are the only keys compiled into clients and the ones that take a client release to replace, so they get the larger curve. A client verifies two P-384 signatures for each key list update, and P-256 signatures for everything else.
 
-Each key names its algorithm, so a later key can use a different one. A move to post-quantum signatures is a root roll with an overlap: for a period every list is signed by the old and the new root keys, registry files by both kinds of signing key, and the freshness header by both kinds of freshness key.
+Each key names its algorithm, so a later key can use a different one.
 
 ## Format
 
