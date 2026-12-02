@@ -335,7 +335,7 @@ A client without stored state, such as a CI machine with an empty cache, starts 
 
 A client release sets `min_version` to the version of the newest intermediate key list at the time of the release. If the stored intermediate key list has a `version` below `min_version`, the client deletes both stored lists before it does anything else. This occurs after a client upgrade.
 
-The **trusted root keys** are the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. A client with fewer trusted root keys than its root threshold accepts no intermediate key list and needs a release with new root keys.
+The **trusted root keys** are the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. For an intermediate key list that the client checks, the keys that this list marks `KEY_REVOKED` are left out too, so a root key that a list revokes doesn't count as its signer. A client with fewer trusted root keys than its root threshold accepts no intermediate key list and needs a release with new root keys.
 
 ### Verifying a registry file
 
@@ -393,7 +393,7 @@ update_key_lists():
         intermediate = newest_intermediate_list()
         signing = newest_signing_list(intermediate)
     on error:
-        if both lists are stored and neither is expired:
+        if the stored lists are usable:
             warn with the error, and return
         raise the error
 
@@ -497,7 +497,9 @@ The signing key list is signed, so only the repository can turn the check off by
 | `freshness_expired` | Every entry of the freshness header that a usable freshness key signed for the payload is expired. | The command fails. |
 | `root_keys_retiring` | No configured root key is `KEY_ACTIVE` in the stored intermediate key list. | Warning. The command continues, and the client verifies with its trusted root keys as before. The message names `retires_at` and tells the user to install a newer release of the client. |
 
-The six key list errors have one of two results. If both lists are stored and neither is expired, the client prints the error as a warning and continues with the stored lists. Otherwise the command fails, because the client has no list to verify a file with.
+The stored lists are usable if both are stored, neither is expired, the root threshold of the trusted root keys signed the intermediate key list, and one of its usable intermediate keys signed the signing key list. A client checks that each time it uses them, because its root keys and its root threshold can have changed since it stored them.
+
+The six key list errors have one of two results. If the stored lists are usable, the client prints the error as a warning and continues with them. Otherwise the command fails, because the client has no list to verify a file with.
 
 A message for `key_list_expired`, `key_list_expiry_too_far` or `freshness_expired` names the expiry time and the local time, because a wrong clock causes the same error.
 
