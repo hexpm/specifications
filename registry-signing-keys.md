@@ -74,7 +74,9 @@ A list needs the signatures of two different root keys, the **root threshold**, 
 
 The private keys of the root keys, the intermediate key and the signing keys can't be exported. The Fastly service reads the freshness key, so whoever can deploy that service can read it too. Clients learn the intermediate, signing and freshness public keys from the two lists.
 
-All new keys are ECDSA P-256 with SHA-256. OTP's `public_key`, ring (which Gleam uses), Cloud KMS and YubiKey PIV support it, and a signature is about 70 bytes where RSA 2048 needs 256. Each key names its algorithm, so a later key can use a different one.
+The root keys are ECDSA P-384 with SHA-384, and the intermediate, signing and freshness keys are ECDSA P-256 with SHA-256. OTP's `public_key`, ring (which Gleam uses), Cloud KMS and YubiKey PIV support both. A P-256 signature is about 70 bytes and a P-384 signature about 100, where RSA 2048 needs 256. The root keys are the only keys compiled into clients and the ones that take a client release to replace, so they get the larger curve. A client verifies two P-384 signatures for each key list update, and P-256 signatures for everything else.
+
+Each key names its algorithm, so a later key can use a different one. A move to post-quantum signatures is a root roll with an overlap: for a period every list is signed by the old and the new root keys, registry files by both kinds of signing key, and the freshness header by both kinds of freshness key.
 
 ## Format
 
@@ -99,7 +101,7 @@ message Signed {
 message Signature {
   // SHA-256 of the key's DER-encoded SubjectPublicKeyInfo
   required bytes key_id = 1;
-  // For KEY_ALGORITHM_ECDSA_P256_SHA256, the DER-encoded Ecdsa-Sig-Value
+  // For the ECDSA algorithms, the DER-encoded Ecdsa-Sig-Value
   required bytes signature = 2;
 }
 
@@ -147,6 +149,7 @@ enum KeyAlgorithm {
   // Clients skip the key
   KEY_ALGORITHM_UNSPECIFIED = 0;
   KEY_ALGORITHM_ECDSA_P256_SHA256 = 1;
+  KEY_ALGORITHM_ECDSA_P384_SHA384 = 2;
 }
 
 enum KeyStatus {
@@ -257,7 +260,7 @@ The value is a list of entries separated by commas, one for each freshness key t
 |---|---|
 | `expires` | Unix time in seconds after which clients reject the response: decimal digits only, from 0 to 2^63 - 1 |
 | `key` | SHA-256 of the key's DER-encoded SubjectPublicKeyInfo, as 64 lowercase hex digits |
-| `sig` | For `KEY_ALGORITHM_ECDSA_P256_SHA256`, the DER-encoded Ecdsa-Sig-Value, in base64 with padding |
+| `sig` | For the ECDSA algorithms, the DER-encoded Ecdsa-Sig-Value, in base64 with padding |
 
 Spaces and tabs before and after a comma, a semicolon and the first `=` of a parameter are ignored, and there is no other whitespace. A client ignores a parameter with another name. It ignores an entry that it can't parse: one that lacks one of the three parameters or has one twice, or whose value isn't as the table says.
 
@@ -290,7 +293,7 @@ The procedures below use these terms with one meaning each.
 **Valid signature entry.** A `Signature` entry is valid for a key, a prefix and a payload if all of these are true:
 
 - `key_id` equals the SHA-256 of the key's `public_key`.
-- The client implements the key's `algorithm`.
+- The client implements the key's `algorithm`, and the key is on the curve of that algorithm.
 - `signature` verifies over `prefix || payload` with that key and that algorithm.
 
 An entry that isn't valid is ignored. It isn't an error, and the client continues with the next entry.
@@ -304,7 +307,7 @@ An entry that isn't valid is ignored. It isn't an error, and the client continue
 **Valid freshness entry.** An entry of the freshness header is valid for a key and a payload hash if all of these are true:
 
 - `key` equals the SHA-256 of the key's `public_key`.
-- The client implements the key's `algorithm`.
+- The client implements the key's `algorithm`, and the key is on the curve of that algorithm.
 - `sig` verifies over `"hex-registry-freshness\n" || expires || payload hash` with that key and that algorithm, where `expires` is 8 bytes big-endian.
 
 An entry that isn't valid is ignored, like a signature entry.
