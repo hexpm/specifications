@@ -238,7 +238,7 @@ A client without stored state, such as a CI machine with an empty cache, starts 
 
 A client release sets `min_version` to the version of the newest intermediate key list at the time of the release. If the stored intermediate key list has a `version` below `min_version`, the client deletes both stored lists before it does anything else. This occurs after a client upgrade.
 
-The **trusted root keys** are the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. For an intermediate key list that the client checks, the keys that this list marks `KEY_REVOKED` are left out too, so a root key that a list revokes doesn't count as its signer. A client with fewer keys than its root threshold among the strongest keys of its trusted root keys accepts no intermediate key list and needs a release with new root keys.
+The **trusted root keys** are the strongest keys of the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. The family is the one of the configured root keys, so a list that revokes the root keys of the strongest family doesn't make the client verify with the root keys of another one. For an intermediate key list that the client checks, the keys that this list marks `KEY_REVOKED` are left out too, so a root key that a list revokes doesn't count as its signer. A client with fewer trusted root keys than its root threshold accepts no intermediate key list and needs a release with new root keys.
 
 ### Verifying a registry file
 
