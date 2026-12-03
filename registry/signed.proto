@@ -14,7 +14,8 @@ message Signed {
 message Signature {
   // SHA-256 of the key's DER-encoded SubjectPublicKeyInfo
   required bytes key_id = 1;
-  // For the ECDSA algorithms, the DER-encoded Ecdsa-Sig-Value
+  // For the ECDSA algorithms, the DER-encoded Ecdsa-Sig-Value. For
+  // ML-DSA, the signature of FIPS 204 with an empty context.
   required bytes signature = 2;
 }
 
@@ -63,6 +64,8 @@ enum KeyAlgorithm {
   KEY_ALGORITHM_UNSPECIFIED = 0;
   KEY_ALGORITHM_ECDSA_P256_SHA256 = 1;
   KEY_ALGORITHM_ECDSA_P384_SHA384 = 2;
+  // ML-DSA-65 of FIPS 204
+  KEY_ALGORITHM_ML_DSA_65 = 3;
 }
 
 enum KeyStatus {

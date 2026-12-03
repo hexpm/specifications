@@ -31,6 +31,9 @@ specification.
 | Signing key | The registry files | ECDSA P-256 with SHA-256 |
 | Freshness key | The `x-hex-freshness` response header | ECDSA P-256 with SHA-256 |
 
+The format also has ML-DSA-65 keys ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)), which a
+repository can add next to the ECDSA keys of a tier. Hex.pm has none.
+
 Registry files also carry an RSA-PKCS1-SHA512 signature by a 2048-bit key, for
 clients that are configured with a single public key.
 

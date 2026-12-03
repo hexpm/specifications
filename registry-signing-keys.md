@@ -55,7 +55,17 @@ A client accepts a registry file only if it can follow these signatures from a r
 
 Clients learn the intermediate, signing and freshness public keys from the two lists.
 
-A key is ECDSA P-256 with SHA-256 or ECDSA P-384 with SHA-384. Each key names its algorithm.
+Each key names its algorithm:
+
+| Algorithm | Family | Public key | Signature |
+|---|---|---|---|
+| `KEY_ALGORITHM_ECDSA_P256_SHA256` | ECDSA | P-256 | ECDSA with SHA-256, the DER-encoded Ecdsa-Sig-Value |
+| `KEY_ALGORITHM_ECDSA_P384_SHA384` | ECDSA | P-384 | ECDSA with SHA-384, the DER-encoded Ecdsa-Sig-Value |
+| `KEY_ALGORITHM_ML_DSA_65` | ML-DSA | ML-DSA-65 of [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | The ML-DSA signature with an empty context, 3309 bytes |
+
+A public key is a DER-encoded SubjectPublicKeyInfo. For ML-DSA-65 that is the algorithm identifier `id-ml-dsa-65` without parameters and the 1952 bytes of the key, as in [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html).
+
+The algorithms are in two **families**, ECDSA and ML-DSA, and ML-DSA is the stronger one. A repository can have keys of both families in one tier, and signs with all of them. A client verifies with the keys of the strongest family that it implements. A client that implements ML-DSA requires an ML-DSA signature once the tier has an ML-DSA key. A client that doesn't implement ML-DSA skips those keys and verifies with the ECDSA keys.
 
 ## Format
 
@@ -67,9 +77,9 @@ A registry file is a `Signed` message. Its `signatures` field holds one `Signatu
 
 A key list file is a `SignedKeys` message. Its `payload` is an encoded `IntermediateKeys` or `SigningKeys` message.
 
-A `Signature` names its key by `key_id`, the SHA-256 of the key's DER-encoded SubjectPublicKeyInfo. For the ECDSA algorithms its `signature` is the DER-encoded Ecdsa-Sig-Value.
+A `Signature` names its key by `key_id`, the SHA-256 of the key's DER-encoded SubjectPublicKeyInfo. [Keys](#keys) gives the encoding of its `signature` for each algorithm.
 
-A file can carry several signatures. A repository that moves to another algorithm signs with a key of each algorithm, and a client verifies the one it implements.
+A file can carry several signatures, one for each key that the repository signs with.
 
 The enums are `optional` because protoc-generated proto2 parsers drop an unknown enum value, and a dropped `required` field fails the whole message. Value 0 of each enum is unspecified. A parser that substitutes the default for an absent or unknown value then skips the key or treats it as revoked.
 
@@ -116,7 +126,7 @@ The value is a list of entries separated by commas, one for each freshness key t
 |---|---|
 | `expires` | Unix time in seconds after which clients reject the response: decimal digits only, from 0 to 2^63 - 1 |
 | `key` | SHA-256 of the key's DER-encoded SubjectPublicKeyInfo, as 64 lowercase hex digits |
-| `sig` | For the ECDSA algorithms, the DER-encoded Ecdsa-Sig-Value, in base64 with padding |
+| `sig` | The signature, encoded as [Keys](#keys) gives for the algorithm of the key, in base64 with padding |
 
 Spaces and tabs before and after a comma, a semicolon and the first `=` of a parameter are ignored, and there is no other whitespace. A client ignores a parameter with another name. It ignores an entry that it can't parse: one that lacks one of the three parameters or has one twice, or whose value isn't as the table says.
 
@@ -126,7 +136,7 @@ The signature is over the SHA-256 of the file's `Signed.payload`, which the head
 
 ### Registry files
 
-A repository signs every registry file with every signing key that it holds, with the prefix of the resource. Every key that it signs with is `KEY_ACTIVE` in the published signing key list before the first file signed by it is published.
+A repository signs every registry file with every signing key that it holds, with the prefix of the resource. [Replacing keys](#replacing-keys) gives the order in which a key is added to the files and to the signing key list.
 
 ### Intermediate key list
 
@@ -181,21 +191,23 @@ The procedures below use these terms with one meaning each.
 **Valid signature entry.** A `Signature` entry is valid for a key, a prefix and a payload if all of these are true:
 
 - `key_id` equals the SHA-256 of the key's `public_key`.
-- The client implements the key's `algorithm`, and the key is on the curve of that algorithm.
+- The client implements the key's `algorithm`, and `public_key` is a key of that algorithm.
 - `signature` verifies over `prefix || payload` with that key and that algorithm.
 
 An entry that isn't valid is ignored. It isn't an error, and the client continues with the next entry.
 
-**Signed by a set of keys.** A message is signed by a set of keys if at least one of its `signatures` entries is valid for at least one key of the set. Nothing is signed by an empty set. [Signed bytes](#signed-bytes) gives the prefix and the payload of each message.
+**Strongest keys of a set.** The strongest keys of a set of keys are the keys of one [family](#keys): the strongest family that the client implements and that the set has a key of. In a set with ECDSA and ML-DSA keys they are the ML-DSA keys for a client that implements ML-DSA, and the ECDSA keys for a client that doesn't. A set without a key that the client implements has none.
 
-**Signed by a number of keys of a set.** A message is signed by N keys of a set if N different keys of the set each have a valid `signatures` entry. Two entries by one key count once, and so does a key that is in the set twice.
+**Signed by a set of keys.** A message is signed by a set of keys if at least one of its `signatures` entries is valid for at least one of the strongest keys of the set. Nothing is signed by a set without strongest keys, which includes an empty set. A message with more than 16 `signatures` entries is signed by no set. [Signed bytes](#signed-bytes) gives the prefix and the payload of each message.
+
+**Signed by a number of keys of a set.** A message is signed by N keys of a set if N different keys among the strongest keys of the set each have a valid `signatures` entry. Two entries by one key count once, and so does a key that is in the set twice.
 
 **Usable key.** A root key is usable if its status is `KEY_ACTIVE` or `KEY_RETIRING`. An intermediate key, a signing key or a freshness key is usable if its status is `KEY_ACTIVE`. A key with any other status isn't usable. That includes an absent status and a status that the client doesn't know. `KEY_RETIRING` has a meaning for root keys only, so any other key with that status isn't usable.
 
 **Valid freshness entry.** An entry of the freshness header is valid for a key and a payload hash if all of these are true:
 
 - `key` equals the SHA-256 of the key's `public_key`.
-- The client implements the key's `algorithm`, and the key is on the curve of that algorithm.
+- The client implements the key's `algorithm`, and `public_key` is a key of that algorithm.
 - `sig` verifies over `"hex-registry-freshness\n" || expires || payload hash` with that key and that algorithm, where `expires` is 8 bytes big-endian.
 
 An entry that isn't valid is ignored, like a signature entry.
@@ -226,7 +238,7 @@ A client without stored state, such as a CI machine with an empty cache, starts 
 
 A client release sets `min_version` to the version of the newest intermediate key list at the time of the release. If the stored intermediate key list has a `version` below `min_version`, the client deletes both stored lists before it does anything else. This occurs after a client upgrade.
 
-The **trusted root keys** are the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. For an intermediate key list that the client checks, the keys that this list marks `KEY_REVOKED` are left out too, so a root key that a list revokes doesn't count as its signer. A client with fewer trusted root keys than its root threshold accepts no intermediate key list and needs a release with new root keys.
+The **trusted root keys** are the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. For an intermediate key list that the client checks, the keys that this list marks `KEY_REVOKED` are left out too, so a root key that a list revokes doesn't count as its signer. A client with fewer keys than its root threshold among the strongest keys of its trusted root keys accepts no intermediate key list and needs a release with new root keys.
 
 ### Verifying a registry file
 
@@ -359,8 +371,8 @@ valid_entries(entries, payload_hash):
     list = stored signing key list
     if there is no list or list is expired:
         return none
-    return the entries that are valid for payload_hash
-           and a usable key in list.freshness_keys
+    return the entries that are valid for payload_hash and one of
+           the strongest keys of the usable keys in list.freshness_keys
 ```
 
 The first update keeps the key lists current for a client whose responses are all `304`. If that update drops the cached entry, the client fetches the file again without an ETag.
@@ -368,6 +380,8 @@ The first update keeps the key lists current for a client whose responses are al
 The second update covers a freshness key that the repository added after the client's last update.
 
 After `untrusted_freshness` on a `304`, the client fetches the file again without an ETag, one time.
+
+A header with more than 16 entries has no valid entries.
 
 The signing key list is signed, so only the repository can turn the check off by leaving `freshness_keys` empty.
 
@@ -382,8 +396,8 @@ The signing key list is signed, so only the repository can turn the check off by
 | `key_list_expired` | A fetched key list is expired. | See below |
 | `key_list_expiry_too_far` | The signing key list has an `expires_at` more than 60 days ahead. | See below |
 | `untrusted_signature` | A registry file isn't signed by a usable signing key, also after one key list update in this command. | The command fails. |
-| `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no entry that a usable freshness key signed for the hash of the payload. | The command fails. |
-| `freshness_expired` | Every entry of the freshness header that a usable freshness key signed for the payload is expired. | The command fails. |
+| `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no entry that one of the strongest keys of the usable freshness keys signed for the hash of the payload. | The command fails. |
+| `freshness_expired` | Every entry of the freshness header that one of the strongest keys of the usable freshness keys signed for the payload is expired. | The command fails. |
 | `root_keys_retiring` | No configured root key is `KEY_ACTIVE` in the stored intermediate key list. | Warning. The command continues, and the client verifies with its trusted root keys as before. The message names `retires_at` and tells the user to install a newer release of the client. |
 
 The stored lists are usable if both are stored, neither is expired, the root threshold of the trusted root keys signed the intermediate key list, and one of its usable intermediate keys signed the signing key list. A client checks that each time it uses them, because its root keys and its root threshold can have changed since it stored them.
@@ -417,6 +431,16 @@ A client without stored state, such as a CI machine with an empty cache, fetches
 
 Someone who holds as many root keys as a client's root threshold can sign an intermediate key list of their own for that client. Fewer root keys aren't enough. A root key that may be in other hands is marked `KEY_REVOKED` in a list that the root threshold of the other root keys signs. A repository with fewer other root keys than the root threshold can't sign that list, and its clients need new root keys.
 
+### Algorithm families
+
+A client requires an ML-DSA signature only at a tier where it has a usable ML-DSA key, so the protection of ML-DSA starts at the lowest tier that has ML-DSA keys at every tier above. A repository with ML-DSA signing keys under ECDSA root keys is protected against a forged ECDSA signature of a registry file, and not against a forged ECDSA signature of a key list.
+
+At a tier with ML-DSA keys, a client that implements ML-DSA doesn't check the ECDSA signatures. Someone who can forge an ML-DSA signature can forge a message of that tier for such a client.
+
+A client without stored state accepts an older signing key list that doesn't have the ML-DSA keys yet, until that list expires.
+
+A client that doesn't implement ML-DSA verifies with the ECDSA keys only.
+
 ### Freshness
 
 - A mirror or proxy can replay a response until the `expires` of its freshness header.
@@ -442,7 +466,16 @@ A signing key is replaced with an intermediate key:
 2. Sign every registry file with both keys and publish the files. Wait until no cache serves a file that only the old key signed.
 3. Sign with the new key only. Then sign and publish a signing key list that marks the old key `KEY_REVOKED`.
 
-A compromised key goes through the same three steps. A list that revoked the old key before step 2 finished would make every client that had stored it reject the files not yet signed again or still cached.
+A key of a family that the tier has no key of yet is added in the other order, because a client that implements the family requires its signature from the moment the list has the key:
+
+1. Create the key. Sign every registry file with it too and publish the files. Clients ignore the new signatures. Wait until no cache serves a file without one.
+2. Sign and publish a signing key list that has the key active.
+
+The same order applies at the other tiers. A freshness key of a new family signs an entry of every header before the signing key list has it. An intermediate key of a new family signs the signing key list before the intermediate key list has it. Root keys of a new family sign the intermediate key list before a client release has them.
+
+The last usable key of a family is taken out in the order of a replaced key: the list marks it `KEY_REVOKED`, and the repository then stops signing with it.
+
+A compromised key goes through the three steps of a replaced key. A list that revoked the old key before step 2 finished would make every client that had stored it reject the files not yet signed again or still cached.
 
 An intermediate key is replaced the same way one tier up. The root keys sign an intermediate key list with both intermediate keys active, and the new intermediate key signs the signing key list. Then the root keys sign an intermediate key list that revokes the old intermediate key. Clients then drop every signing key list that only the old intermediate key signed. Neither step needs the registry files to be signed again.
 
