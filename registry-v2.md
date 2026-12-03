@@ -23,6 +23,8 @@ The following files hold information about the packages in the repository.
 
 All registry files are compressed using `gzip`.
 
+A repository that signs with root keys also serves the key list files `/keys/intermediate` and `/keys/signing`. See [Registry signing keys](/registry-signing-keys.md).
+
 ## Formats
 
 The resources are serialized with [Protocol Buffers](https://developers.google.com/protocol-buffers/).
@@ -39,15 +41,16 @@ Due to some packages requiring authentication to be visible different users may 
 
 ## Signing
 
-All resources will be signed by the repository's private key. A signed resource is wrapped in a `Signed` message. The data under the `payload` field is signed by the `signature` field.
+Repositories are required to sign all registry resources. A signed resource is wrapped in a [`Signed`](/registry/signed.proto) message, and the data under the `payload` field is what is signed. A repository signs in one of two ways, or in both:
 
-The signature is an (unencoded) RSA signature of the (unencoded) SHA-512 digest of the payload.
+* With root keys. The `signatures` field holds the signatures of the repository's signing keys, which clients verify through the key lists that the repository publishes. Clients also check the `x-hex-freshness` response header. [Registry signing keys](/registry-signing-keys.md) specifies the keys, the formats and the verification. Hex.pm signs this way.
+* With a single public key. The `signature` field holds an (unencoded) RSA signature of the (unencoded) SHA-512 digest of the payload, by the repository's private key.
 
-Repositories are required to sign all registry resources.
+A client is configured per repository with root keys or with a single public key, and verifies only the field that belongs to its configuration.
 
 ## Decoding registry files
 
-As described above all registry files are compressed, signed and encoded as protobuf. Below is pseudo code on how to deserialize the files:
+As described above all registry files are compressed, signed and encoded as protobuf. Below is pseudo code on how to deserialize the files of a repository that is configured with a single public key. For a repository with root keys, the signature step is the one in [Registry signing keys](/registry-signing-keys.md#client-verification).
 
 ```
 # Fetch file
@@ -61,7 +64,7 @@ decompressed_file = gzip_decompress(compressed_file)
 signed_message = protobuf_decode(decompressed_file, Signed)
 
 # Verify signature for authenticity
-verify_signature_rsa_sha512(signed_message.payload, signed_message.signature, hexpm_repo_public_key)
+verify_signature_rsa_sha512(signed_message.payload, signed_message.signature, repo_public_key)
 
 # Decode to protobuf schema Package
 # See registry/package.proto

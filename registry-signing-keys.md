@@ -1,44 +1,27 @@
 # Registry signing keys
 
-The registry is signed with one RSA key whose public half is compiled into Hex, rebar3 and Gleam. Replacing it requires a release of every client.
+A repository signs its [registry files](./registry-v2.md) so that clients can verify them when they come through a mirror or a proxy. This document specifies signing with root keys: the keys, the files and messages, what a repository does when it signs and publishes, and what a client does to verify a file.
 
-This design replaces that key with three tiers of keys:
-
-- Root keys, which clients trust. Two root keys together sign a list of intermediate keys.
-- An intermediate key, which signs a list of signing keys.
-- Signing keys, which sign the registry files.
-
-The repository serves both lists as files next to the registry files. Once clients trust the root keys, hex.pm replaces a signing key or an intermediate key by publishing a new list. The Fastly edge also signs a freshness header on every registry response, so a client can tell that the file it receives is one that Fastly served in the last 24 hours.
-
-The names `SignedKeys`, `IntermediateKeys`, `SigningKeys` and "key list", the paths `keys/intermediate` and `keys/signing` and the `x-hex-freshness` header are proposals.
+A repository can instead sign with a single public key, as [Registry v2](./registry-v2.md#signing) describes. Replacing that key requires every client to be configured with the new one. With root keys a repository replaces the keys that sign its registry files by publishing a new key list, and a client can tell that a file it receives was served recently.
 
 The document has these parts:
 
-- [How it works today](#how-it-works-today) and [Keys](#keys) give the context and the design.
-- [Format](#format) defines the messages, the signed bytes and the files.
+- [Keys](#keys) describes the tiers of keys.
+- [Format](#format) defines the messages, the signed bytes, the key list files and the freshness header.
 - [Repository rules](#repository-rules) say what a repository does when it signs and publishes.
 - [Client verification](#client-verification) says what a client does with a file.
-- [Limits](#limits) says what the design doesn't protect.
-- [Comparison with TUF](#comparison-with-tuf) says where the design follows The Update Framework and where it doesn't.
-- [Replacing keys later](#replacing-keys-later), [Changes per repository](#changes-per-repository) and [This rotation](#this-rotation) cover operation and rollout.
-
-## How it works today
-
-- `Signed` in `registry/signed.proto` has `payload` (1) and `signature` (2). The signature is RSA PKCS#1 v1.5 with SHA-512 over `payload`.
-- hexpm signs in `Hexpm.Repository.Storage.sign_and_gzip/1` with `HEXPM_SIGNING_KEY`, for `names`, `versions`, `packages/NAME` and `policies/NAME` of the `hexpm` repository and of every organization repository.
-- hex_core verifies in `hex_registry:decode_and_verify_signed/2` with `repo_public_key`, which defaults to the key compiled into `hex_core.erl`. Hex compiles in its own copy in `Hex.Repo`. rebar3 vendors hex_core 0.20.1 with the key. Gleam compiles the key into `compiler-core/src/hex.rs` and verifies in the `hexpm` crate of the `gleam-lang/gleam` repository.
-- hexpm's `diff`, `preview` and `hexdocs` services depend on hex_core `~> 0.18.0` and use its default key.
-- The Fastly edge decodes `Signed` in `fastly/hex-shared/src/policy.rs` to read a policy's visibility. It doesn't verify the signature.
-- No registry payload says when it was built, and nothing ties a file to the current state of the registry. A mirror or proxy can serve an old, validly signed `packages/NAME` that lacks a release, a retirement or an advisory.
+- [Limits](#limits) says what the scheme doesn't protect.
+- [Replacing keys](#replacing-keys) gives the order of steps for each tier.
+- [Hex.pm](#hexpm) gives the keys and periods of hex.pm.
 
 ## Keys
 
-| Tier | Signs | Held in | Replaced by |
-|---|---|---|---|
-| Root keys, two, later three | The intermediate key list, two of them together | One YubiKey 5 each, offline | A client release |
-| Intermediate key | The signing key list | Cloud KMS HSM, in a Google Cloud project of its own | A root key |
-| Signing keys | The registry files | Cloud KMS, in the hexpm project | The intermediate key |
-| Freshness key | The freshness header | The secret store of the Fastly `repo` service | The intermediate key |
+| Tier | Signs | Replaced by |
+|---|---|---|
+| Root keys | The intermediate key list, as many of them together as the root threshold | A client release, or new client configuration |
+| Intermediate keys | The signing key list | The root keys |
+| Signing keys | The registry files | An intermediate key |
+| Freshness keys | The freshness header | An intermediate key |
 
 ```mermaid
 flowchart TD
@@ -62,114 +45,33 @@ flowchart TD
 
 A client accepts a registry file only if it can follow these signatures from a root key that it trusts to the file.
 
-**Root keys.** The root keys are compiled into clients and sign only the intermediate key list. There are two root keys. Each one is generated on its own YubiKey 5 in a PIV slot and never leaves it. PIV attestation proves that the key was generated on the device. Each YubiKey has firmware 5.7.0 or later. With earlier firmware, someone who has the device and laboratory equipment can extract an ECDSA private key (EUCLEAK, Yubico advisory YSA-2024-03). The firmware of a YubiKey can't be updated, so a device with earlier firmware can't be used. Each YubiKey is kept in a different place, and the YubiKeys are offline and apart except when a list is signed.
+**Root keys.** Clients are configured with the root keys of a repository, and the root keys of hex.pm are compiled into clients. Root keys sign only the intermediate key list. A list needs the signatures of as many different root keys as the **root threshold**, so with a threshold of two someone who has one root key can't sign a list.
 
-A list needs the signatures of two different root keys, the **root threshold**, so someone who steals one YubiKey can't sign a list. hex.pm starts with two root keys and adds a third in a later client release. A list signed by the first two satisfies clients of both releases, so nothing changes for a client when the third key arrives. With three keys, losing one YubiKey leaves two that can sign. Until then losing one leaves none: the published list stays valid until it expires, and every client needs a release with new root keys before that.
+**Intermediate keys.** An intermediate key signs only the signing key list. The root keys replace it by signing a new intermediate key list.
 
-**Intermediate key.** The intermediate key signs only the signing key list. It's a Cloud KMS HSM key in a Google Cloud project of its own, which no service account of the hexpm projects can access. A root key can replace it without a client release.
+**Signing keys.** Signing keys sign the registry files. An intermediate key replaces a signing key by signing a new signing key list.
 
-**Signing keys.** Signing keys sign registry files. A signing key is a Cloud KMS key in the hexpm project, and hexpm signs through the KMS API. The hexpm service account can sign with the key and can't export it. Someone who takes over hexpm can sign files only while they have access, and the KMS audit log records each signature. The intermediate key can replace a signing key without a YubiKey.
+**Freshness keys.** A freshness key signs the freshness header on registry responses. The signing key list names the freshness keys, so an intermediate key replaces them too. A repository can leave them out.
 
-**Freshness key.** The freshness key signs the freshness header on registry responses. The Fastly `repo` service holds it in its secret store. The signing key list names it, so the intermediate key can replace it without a YubiKey.
+Clients learn the intermediate, signing and freshness public keys from the two lists.
 
-The private keys of the root keys, the intermediate key and the signing keys can't be exported. The Fastly service reads the freshness key, so whoever can deploy that service can read it too. Clients learn the intermediate, signing and freshness public keys from the two lists.
-
-The root keys are ECDSA P-384 with SHA-384, and the intermediate, signing and freshness keys are ECDSA P-256 with SHA-256. OTP's `public_key`, ring (which Gleam uses), Cloud KMS and YubiKey PIV support both. A P-256 signature is about 70 bytes and a P-384 signature about 100, where RSA 2048 needs 256. The root keys are the only keys compiled into clients and the ones that take a client release to replace, so they get the larger curve. A client verifies two P-384 signatures for each key list update, and P-256 signatures for everything else.
-
-Each key names its algorithm, so a later key can use a different one.
+A key is ECDSA P-256 with SHA-256 or ECDSA P-384 with SHA-384. Each key names its algorithm.
 
 ## Format
 
 ### Messages
 
-`registry/signed.proto`:
+The messages are defined in [`registry/signed.proto`](./registry/signed.proto).
 
-```proto
-syntax = "proto2";
+A registry file is a `Signed` message. Its `signatures` field holds one `Signature` entry for each signing key that the repository signs with, and its `signature` field holds the signature for clients that are configured with a single public key. A repository can fill both.
 
-message Signed {
-  // Signed contents
-  required bytes payload = 1;
-  // RSA-SHA512 signature of the payload, for clients configured with a
-  // single repository public key
-  optional bytes signature = 2;
-  // Signatures of the payload by signing keys listed in the signing
-  // key list
-  repeated Signature signatures = 3;
-}
+A key list file is a `SignedKeys` message. Its `payload` is an encoded `IntermediateKeys` or `SigningKeys` message.
 
-message Signature {
-  // SHA-256 of the key's DER-encoded SubjectPublicKeyInfo
-  required bytes key_id = 1;
-  // For the ECDSA algorithms, the DER-encoded Ecdsa-Sig-Value
-  required bytes signature = 2;
-}
+A `Signature` names its key by `key_id`, the SHA-256 of the key's DER-encoded SubjectPublicKeyInfo. For the ECDSA algorithms its `signature` is the DER-encoded Ecdsa-Sig-Value.
 
-// Content of the files keys/intermediate and keys/signing
-message SignedKeys {
-  // Encoded SigningKeys or IntermediateKeys message
-  required bytes payload = 1;
-  repeated Signature signatures = 2;
-}
-
-message SigningKeys {
-  // Increases with every new list
-  required uint64 version = 1;
-  // Unix time in seconds after which clients reject the list
-  required int64 expires_at = 2;
-  repeated Key signing_keys = 3;
-  // Keys that sign the freshness header. Clients skip the freshness
-  // check for a repository without any.
-  repeated Key freshness_keys = 4;
-}
-
-message IntermediateKeys {
-  // Increases with every new list
-  required uint64 version = 1;
-  // Unix time in seconds after which clients reject the list
-  required int64 expires_at = 2;
-  repeated Key intermediate_keys = 3;
-  // The repository's root keys and their status
-  repeated Key root_keys = 4;
-}
-
-message Key {
-  // Clients skip a key whose algorithm is absent or unknown
-  optional KeyAlgorithm algorithm = 1;
-  // DER-encoded SubjectPublicKeyInfo
-  required bytes public_key = 2;
-  // Clients treat an absent or unknown status as KEY_REVOKED
-  optional KeyStatus status = 3;
-  // Unix time in seconds when a KEY_RETIRING root key stops signing
-  // lists. Shown in the client's warning, not enforced by clients.
-  optional int64 retires_at = 4;
-}
-
-enum KeyAlgorithm {
-  // Clients skip the key
-  KEY_ALGORITHM_UNSPECIFIED = 0;
-  KEY_ALGORITHM_ECDSA_P256_SHA256 = 1;
-  KEY_ALGORITHM_ECDSA_P384_SHA384 = 2;
-}
-
-enum KeyStatus {
-  // Clients treat the key as KEY_REVOKED
-  KEY_STATUS_UNSPECIFIED = 0;
-  // Signatures by the key are accepted
-  KEY_ACTIVE = 1;
-  // Root keys only. Signatures by the key are accepted. A client with
-  // no KEY_ACTIVE root key tells the user to update.
-  KEY_RETIRING = 2;
-  // Signatures by the key are rejected
-  KEY_REVOKED = 3;
-}
-```
-
-A file can carry several signatures, one per signing key hexpm holds. This is how an algorithm change works: hexpm signs with a key of each algorithm and a client verifies the one it implements.
+A file can carry several signatures. A repository that moves to another algorithm signs with a key of each algorithm, and a client verifies the one it implements.
 
 The enums are `optional` because protoc-generated proto2 parsers drop an unknown enum value, and a dropped `required` field fails the whole message. Value 0 of each enum is unspecified. A parser that substitutes the default for an absent or unknown value then skips the key or treats it as revoked.
-
-Each signature adds about 110 bytes to a registry file before gzip: a 32-byte key ID, a signature of about 70 bytes and the field headers. A file has one signature, or two while a signing key is replaced. The freshness header is about 190 characters for each key that signs it.
 
 ### Signed bytes
 
@@ -198,57 +100,11 @@ A repository serves the two lists as files, relative to the repository URL:
 
 The files are gzipped like registry files and need no authentication. Organization repositories of hex.pm use the files of the `hexpm` repository. A client fetches them from the URL of the `hexpm` repository, without the `repos/ORG` prefix and without credentials.
 
-Registry files don't carry the lists. This has three effects:
-
-- A re-signed list needs no rebuild of the registry files. That makes a short validity cheap.
-- A client without stored state stops accepting a revoked signing key after 30 days at most, without a client release.
-- A mirror or proxy must serve the key list files.
-
-## Repository rules
-
-This section says what hex.pm does. Another repository that uses root keys follows the same rules, with periods of its own. Its periods can't be longer than the [limits that clients enforce](#terms).
-
-### Periods
-
-| Item | Period |
-|---|---|
-| Intermediate key list | Valid for 12 months, re-signed every 6 months with two YubiKeys |
-| Signing key list | Valid for 30 days, re-signed every 7 days by a scheduled job |
-| Freshness header | Valid for 24 hours from its signature, which a response gets at most an hour old |
-| Alert for the intermediate key list | Less than 90 days left |
-| Alert for the signing key list | Less than 14 days left |
-
-An expired list makes every upgraded client fail on files it has to fetch.
-
-### Registry files
-
-hexpm signs every registry file with every signing key that it holds, with the prefix of the resource.
-
-### Intermediate key list
-
-The intermediate key list holds two sets of keys. `intermediate_keys` are the keys that sign the signing key list. `root_keys` are the repository's root keys with their status. The list has its name from the first set.
-
-`version` increases with every new list, so no two lists with different content have the same version.
-
-As many root keys as the root threshold sign the list, each one marked `KEY_ACTIVE` or `KEY_RETIRING` in it. During a root roll that many old root keys and that many new ones sign it, so clients released before and after the roll can verify it.
-
-A root key that a list marks `KEY_REVOKED` stays in `root_keys` with that status in every later list. A client would trust the key again if a later list left it out.
-
-`KEY_RETIRING` on a root key tells users that a client update is coming. hex.pm publishes an intermediate key list that marks the old root keys as retiring with a `retires_at` date, while an old root key still signs it. A client released before the roll finds that none of its configured root keys is `KEY_ACTIVE`. After each key list update it prints a warning with the date and the update command. Clients don't enforce `retires_at`. An old client stops working after the old root keys stop signing lists. Without stored lists it fails at once. With stored lists it keeps them, and fails when its stored signing key list expires, 30 days later at most.
-
-### Signing key list
-
-The signing key list holds the signing keys and the freshness keys.
-
-`version` increases with every new list, so no two lists with different content have the same version.
-
-A scheduled job in the Google Cloud project of the intermediate key re-signs the signing key list every 7 days. It keeps the keys, increases `version` and sets a new `expires_at`. A change to the keys in the list is a manual step. The job and the script for the manual step both write `keys/signing` only if the object hasn't changed since they read it. The one that loses reads the list again and starts over.
-
-The job makes the intermediate key an online key. Someone who takes over the job can sign a signing key list with a key of their own, until a root key revokes the intermediate key.
+A mirror or proxy must serve the key list files.
 
 ### Freshness header
 
-The Fastly `repo` service adds the response header `x-hex-freshness` to every `200` and `304` response for a registry file:
+A repository with freshness keys adds the response header `x-hex-freshness` to every `200` and `304` response for a registry file:
 
 ```
 x-hex-freshness: expires=1796300000; key=0f84facb7397...9f6e61e9; sig=MEUCIAr...fyzV
@@ -266,17 +122,49 @@ Spaces and tabs before and after a comma, a semicolon and the first `=` of a par
 
 The signature is over the SHA-256 of the file's `Signed.payload`, which the header doesn't carry: a client computes it from the body of a `200` and has it stored for a `304`.
 
-hexpm stores the SHA-256 of the payload as metadata on each registry object in the bucket. The service reads the hash from the bucket's response headers and keeps it with its cached copy. It signs the hash with an `expires` 24 hours ahead and reuses that entry for up to an hour, so a response has an entry with 23 to 24 hours left. It streams the body to the client and doesn't read or decode it. A wrong hash in the metadata makes clients reject the file and can't make them accept one. The files in the bucket and their ETags don't change.
+## Repository rules
+
+### Registry files
+
+A repository signs every registry file with every signing key that it holds, with the prefix of the resource. Every key that it signs with is `KEY_ACTIVE` in the published signing key list before the first file signed by it is published.
+
+### Intermediate key list
+
+The intermediate key list holds two sets of keys. `intermediate_keys` are the keys that sign the signing key list. `root_keys` are the repository's root keys with their status. The list has its name from the first set.
+
+`version` increases with every new list, so no two lists with different content have the same version.
+
+As many root keys as the root threshold sign the list, each one marked `KEY_ACTIVE` or `KEY_RETIRING` in it. During a root roll that many old root keys and that many new ones sign it, so clients released before and after the roll can verify it.
+
+A root key that a list marks `KEY_REVOKED` stays in `root_keys` with that status in every later list. A client would trust the key again if a later list left it out.
+
+`KEY_RETIRING` on a root key tells users that a client update is coming. The repository publishes an intermediate key list that marks the old root keys as retiring with a `retires_at` date, while as many old root keys as the root threshold still sign it. A client released before the roll finds that none of its configured root keys is `KEY_ACTIVE`. After each key list update it prints a warning with the date and the update command. Clients don't enforce `retires_at`. An old client stops working after the old root keys stop signing lists. Without stored lists it fails at once. With stored lists it keeps them, and fails when its stored signing key list expires.
+
+### Signing key list
+
+The signing key list holds the signing keys and the freshness keys.
+
+`version` increases with every new list, so no two lists with different content have the same version.
+
+An intermediate key that is `KEY_ACTIVE` in the published intermediate key list signs the list. Its `expires_at` is at most 60 days ahead, which is the [limit that clients enforce](#terms).
+
+### Expiry
+
+An expired list makes every client fail on files that it has to fetch. A repository signs and publishes each list again before it expires. The new list has a higher `version` and a later `expires_at`, also when its keys are the same.
+
+### Freshness header
+
+A repository that signs freshness lists its freshness keys in the signing key list and sends the header on every `200` and `304` response for a registry file. The `expires` of an entry is the time until which the repository states that the payload is the current one. The entry is over the SHA-256 of the `Signed.payload` of the file that the response is for. On a `304` that is the file that the ETag in the request names.
 
 A repository that doesn't sign freshness leaves `freshness_keys` empty, and clients then skip the check.
 
 ## Client verification
 
-A repository is configured with either root keys or a single public key. The built-in `hexpm` repository and hex.pm organization repositories use root keys. Repositories added with `mix hex.repo add --root-key PATH` use the given root keys, and `--root-threshold N` sets their root threshold, which is 1 without it. Repositories added with `mix hex.repo add --public-key` keep the single key and today's check of field 2.
+A repository is configured with either root keys or a single public key. The `hexpm` repository and hex.pm organization repositories use root keys. In Hex, a repository added with `mix hex.repo add --root-key PATH` uses the given root keys, and `--root-threshold N` sets its root threshold, which is 1 without it. A repository added with `mix hex.repo add --public-key` has a single key, and the client verifies the `signature` field as [Registry v2](./registry-v2.md#signing) describes.
 
-The rest of this section applies to a repository with root keys. For such a repository a client doesn't read field 2 and doesn't keep hex.pm's old RSA key. A client that accepted field 2 when field 3 is missing would accept files forged with the old key.
+The rest of this section applies to a repository with root keys. For such a repository a client doesn't read the `signature` field. A client that accepted `signature` when `signatures` is missing would accept files signed with the single key.
 
-A client can have an option that turns verification off. In Hex that is `HEX_UNSAFE_REGISTRY=1` and in hex_core it's `repo_verify => false`, as today. With such an option the client skips all of this section.
+A client can have an option that turns verification off. In Hex that is `HEX_UNSAFE_REGISTRY=1` and in hex_core it's `repo_verify => false`. With such an option the client skips all of this section.
 
 A client does these checks:
 
@@ -314,7 +202,7 @@ An entry that isn't valid is ignored, like a signature entry.
 
 **Expired.** A list is expired if its `expires_at` is lower than or equal to the client's current time, and an entry of the freshness header if its `expires` is.
 
-**Too far ahead.** A signing key list is too far ahead if its `expires_at` is more than 60 days after the client's current time. The limit is higher than the period that hex.pm uses, so a client clock that is behind by some days causes no error. It bounds how long a list stays valid from the time a client checks it. It doesn't bound the age of the list. The intermediate key list has no such limit, because only a root key can sign it.
+**Too far ahead.** A signing key list is too far ahead if its `expires_at` is more than 60 days after the client's current time. It bounds how long a list stays valid from the time a client checks it. It doesn't bound the age of the list. The intermediate key list has no such limit, because only a root key can sign it.
 
 **Error.** A procedure that raises an error stops. The command fails with a message that names the error. The client doesn't use or cache the file that caused the error, and its stored state stays as it was. [Errors and warnings](#errors-and-warnings) lists every error and the one case where an error becomes a warning.
 
@@ -325,7 +213,7 @@ A file that the client can't decode raises the same error as a file without a va
 | State | Scope | Start value |
 |---|---|---|
 | Configured root keys | Per repository | Compiled in, or given with `--root-key` |
-| Root threshold: how many trusted root keys have to sign the intermediate key list | Per repository | Compiled in, 2 for hex.pm, or given with `--root-threshold`, 1 without it |
+| Root threshold: how many trusted root keys have to sign the intermediate key list | Per repository | Compiled in, or given with `--root-threshold`, 1 without it |
 | `min_version`: the lowest `version` of the intermediate key list that the client accepts | Per repository | Compiled in, or 0 for `--root-key` |
 | Stored intermediate key list, in its signed form | Per set of configured root keys and root threshold | None |
 | Stored signing key list, in its signed form | Per set of configured root keys and root threshold | None |
@@ -379,11 +267,11 @@ signed_by_signing_key(resource, signed):
     return signed is signed by the usable keys in list.signing_keys
 ```
 
-The second update covers a signing key that hex.pm added after the client's last update.
+The second update covers a signing key that the repository added after the client's last update.
 
 The 24 hours are a maximum age. A client that updates more often, for example in every command, is also correct. A client stores the lists for two reasons: it saves two requests per command, and the stored versions let it reject an older list.
 
-After `verify_registry_file` returns, the client decodes the payload and checks its `repository` and `name` fields, as today. The [freshness check](#freshness-check) follows.
+After `verify_registry_file` returns, the client decodes the payload and checks its `repository` and `name` fields. The [freshness check](#freshness-check) follows.
 
 ### Key list update
 
@@ -448,7 +336,7 @@ A stored signing key list that isn't signed by a usable intermediate key doesn't
 
 ### Freshness check
 
-The signatures prove that hex.pm published a file. The freshness header proves that Fastly served this payload in the last 24 hours.
+The signatures prove that the repository published a file. The freshness header proves that the repository stated, at most as long ago as its freshness period, that this payload is the current one.
 
 A client runs `check_freshness` on every `200` and `304` response for a registry file. On a `200` it runs after `verify_registry_file`, and the payload hash is the SHA-256 of the `Signed.payload` that it received. On a `304` the payload hash is the one stored with the cached entry.
 
@@ -479,7 +367,7 @@ valid_entries(entries, payload_hash):
 
 The first update keeps the key lists current for a client whose responses are all `304`. If that update drops the cached entry, the client fetches the file again without an ETag.
 
-The second update covers a freshness key that hex.pm added after the client's last update.
+The second update covers a freshness key that the repository added after the client's last update.
 
 After `untrusted_freshness` on a `304`, the client drops the cached entry and fetches the file again without an ETag, one time.
 
@@ -508,13 +396,13 @@ A message for `key_list_expired`, `key_list_expiry_too_far` or `freshness_expire
 
 ### Cached entries
 
-An unreachable repository isn't one of the errors above. If the client can't fetch a registry file, Hex uses its cached entry, as today.
+An unreachable repository isn't one of the errors above. If the client can't fetch a registry file, Hex uses its cached entry.
 
 On a `304`, Hex keeps using the cached entry if the response passes `check_freshness`. Hex verified the signature of the entry when it fetched it and doesn't verify it again. A list that revokes the key that signed the entry drops it.
 
 After one of the errors above, the client doesn't use a cached entry in the place of the rejected file.
 
-On upgrade, Hex drops the cached entries that an earlier release verified with the RSA key.
+A cached entry without a stored payload hash is fetched again without its ETag.
 
 ## Limits
 
@@ -524,20 +412,23 @@ The stored versions stop a client from accepting an older list in which a revoke
 
 A client without stored state, such as a CI machine with an empty cache, fetches both lists on every run. Someone who controls the connection or the mirror can give it an older list until that list expires:
 
-- A revoked signing key stays usable against such a client for 30 days at most. If someone signed signing key lists of their own with the intermediate key, those stay usable until the intermediate key list that names the key expires.
-- A revoked freshness key stays usable against such a client for the same time as a revoked signing key.
-- A revoked intermediate key stays usable against such a client for 12 months at most, or until the client is upgraded to a release with a higher `min_version`. After an intermediate key is compromised, the next release of each client raises that version.
+- A revoked signing key or freshness key stays usable against such a client until the last signing key list that has it active expires. If someone signed signing key lists of their own with an intermediate key, those stay usable until the intermediate key list that names the key expires.
+- A revoked intermediate key stays usable against such a client until the last intermediate key list that has it active expires, or until the client is upgraded to a release with a higher `min_version`. After an intermediate key is compromised, the next release of each client raises that version.
 
 ### Compromised root key
 
-Someone who holds as many root keys as a client's root threshold can sign an intermediate key list of their own for that client, which for hex.pm is two YubiKeys from two places. One root key isn't enough. A root key that may be in other hands is marked `KEY_REVOKED` in a list that the root threshold of the other root keys signs, which hex.pm can do once it has three. With two, such a key means a release of every client with new root keys.
+Someone who holds as many root keys as a client's root threshold can sign an intermediate key list of their own for that client. Fewer root keys aren't enough. A root key that may be in other hands is marked `KEY_REVOKED` in a list that the root threshold of the other root keys signs. A repository with fewer other root keys than the root threshold can't sign that list, and its clients need new root keys.
 
 ### Freshness
 
-- A mirror or proxy can replay a response for 24 hours at most.
+- A mirror or proxy can replay a response until the `expires` of its freshness header.
 - A client uses its cached entries when a fetch fails. Someone who controls the connection can answer with errors and keep such a client on its cached entries without a time limit. They can't give it a file that it hasn't verified before.
-- Fastly signs the header. A stale copy inside Fastly or in the bucket gets a current header. Someone who takes over the Fastly service, or who has the freshness key, can make an old file pass as current until a list revokes the key. They can't change the content of a file, which the signing key covers.
-- A client whose clock is more than 24 hours ahead rejects every response. A client whose clock is more than 30 days behind rejects a new signing key list.
+- Whoever holds a freshness key can make an old file pass as current until a list revokes the key. They can't change the content of a file, which the signing key covers.
+- A client whose clock is ahead by more than the freshness period rejects every response. A client whose clock is behind by more than the validity of a new signing key list rejects that list.
+
+### File size
+
+The scheme sets no maximum size for a file. A client sets limits of its own.
 
 ### Mirrors and proxies
 
@@ -545,58 +436,19 @@ A mirror or proxy must serve the key list files and pass the `x-hex-freshness` h
 
 A mirror that copies registry files into its own storage has no header to serve. Clients reject its files for a repository that has freshness keys.
 
-The two mirrors that hex.pm documents don't meet these rules today. On 2026-11-26 jsDelivr served a `versions` file that was 9.7 days old, without the response headers of repo.hex.pm. UPYUN served a `names` file that was 16.6 days old. Nobody has checked whether Artifactory and Cloudsmith pass paths and headers that they don't know.
+## Replacing keys
 
-### Not measured
+A signing key is replaced with an intermediate key:
 
-- The cost of the freshness signature on Fastly. A signature took 1.4 ms in a WebAssembly build of the service on a laptop, which is why the service reuses a signed entry for an hour.
-- A publish signs three files and a full rebuild signs every file. The latency per publish and the KMS quota for a rebuild haven't been measured.
+1. Create the new signing key. Sign and publish a signing key list that has both signing keys active.
+2. Sign every registry file with both keys and publish the files. Wait until no cache serves a file that only the old key signed.
+3. Sign with the new key only. Then sign and publish a signing key list that marks the old key `KEY_REVOKED`.
 
-## Comparison with TUF
+A compromised key goes through the same three steps. A list that revoked the old key before step 2 finished would make every client that had stored it reject the files not yet signed again or still cached.
 
-[The Update Framework](https://theupdateframework.io/) (TUF) defines four roles: root, targets, snapshot and timestamp. This design takes some of its ideas and isn't an implementation of it.
+An intermediate key is replaced the same way one tier up. The root keys sign an intermediate key list with both intermediate keys active, and the new intermediate key signs the signing key list. Then the root keys sign an intermediate key list that revokes the old intermediate key. Clients then drop every signing key list that only the old intermediate key signed. Neither step needs the registry files to be signed again.
 
-| TUF | This design |
-|---|---|
-| Root metadata, which names the keys of the other roles | The intermediate key list, signed by root keys that are compiled into the client |
-| An offline targets role that delegates to online keys | The intermediate key, which signs the signing key list |
-| Targets metadata, which lists the hash and the length of every target file | `packages/NAME`, which lists the checksums of every release tarball |
-| Timestamp metadata with a short expiry, signed by an online key | The freshness header, signed at the Fastly edge |
-| The client rejects metadata with a lower version than the one it trusts | The rollback checks on the key lists |
-| Every root version is kept, and a client follows them to new root keys | Not present. A root roll is a client release. |
-| Snapshot metadata, which ties every file to one state of the repository | Not present. Each response proves its own freshness. |
-| A threshold of signatures per role | The root threshold, for the root keys only. One signature is enough for the other lists and for registry files. |
-| A maximum length for every download | Not present |
-
-### What TUF protects and this design doesn't
-
-- **Freshness signed at the source.** Fastly signs the freshness header, so a stale copy inside Fastly gets a current header. In TUF the repository signs the timestamp.
-- **Root rolls without a client release.** A client trusts only the root keys of its release. In TUF a client follows the root versions to new root keys.
-- **Separate online roles.** One set of signing keys signs every registry file. Someone who can sign with a signing key can forge every registry file. TUF can give the timestamp, snapshot and targets roles different keys.
-- **Length limits.** This design sets no maximum size for a file, so a mirror can send a client a file without end. A client can set limits of its own.
-
-### Why this design doesn't use TUF
-
-- **Clients.** hex_core has no dependencies, because rebar3 and Hex vendor it. We know of no maintained TUF client in Erlang or Elixir, so hex_core would need a new implementation of the TUF client workflow.
-- **Format.** The registry has signed protobuf files that every client and mirror reads. The existing TUF tools read and write JSON metadata. TUF would add a second set of metadata files next to the registry files, or replace the registry format.
-- **Size.** Targets metadata lists every target file. For the number of packages on hex.pm that needs delegations to many smaller metadata files, which hexpm would have to build and sign on every publish.
-- **Time.** The old RSA key must stop being trusted soon, and that needs a release of every client. This design changes the files and the code paths that exist.
-
-The design keeps the way to TUF open. The key lists are separate files with versions, and the signatures name their keys, so thresholds, length limits and a chain of root key lists can each be added later without a new root of trust.
-
-## Replacing keys later
-
-A signing key is replaced with the intermediate key:
-
-1. Create the new signing key in KMS. Sign and publish a signing key list that has both signing keys active.
-2. Deploy hexpm so it signs with both keys. Rebuild every registry file and policy and purge the CDN.
-3. Deploy hexpm so it signs with the new key only. Then sign and publish a signing key list that marks the old key `KEY_REVOKED`.
-
-A compromised key goes through the same three steps. A list that revoked the old key before step 2 finished would make every client that had stored it reject the files not yet rebuilt or still cached at the CDN.
-
-The intermediate key is replaced the same way one tier up. The root keys sign an intermediate key list with both intermediate keys active, and the new intermediate key signs the signing key list. Then the root keys sign an intermediate key list that revokes the old intermediate key. Clients then drop every signing key list that only the old intermediate key signed. Neither step needs a rebuild.
-
-The freshness key is replaced like a signing key, without a rebuild. The intermediate key signs a signing key list with both freshness keys active, the Fastly service switches to the new key, and a later list revokes the old one.
+A freshness key is replaced like a signing key, without signing the registry files again. An intermediate key signs a signing key list with both freshness keys active, the repository signs the header with the new key, and a later list revokes the old one.
 
 No client needs a release for any of these. [Revoked keys](#revoked-keys) gives the limits for clients without stored state.
 
@@ -605,52 +457,31 @@ A root key is replaced with a client release:
 1. Generate the new root keys. From then on, sign every intermediate key list with the root threshold of the old root keys and of the new ones, and list the new root keys as `KEY_ACTIVE`.
 2. Release the clients with the new root keys.
 3. Mark the old root keys `KEY_RETIRING` with a `retires_at` date. Clients released before the roll then print the warning.
-4. At that date, stop signing with the old root keys. A client released before the roll then fails at once if it has no stored lists, and otherwise when its stored signing key list expires, 30 days later at most.
+4. At that date, stop signing with the old root keys. A client released before the roll then fails at once if it has no stored lists, and otherwise when its stored signing key list expires.
 
-A third root key is added without a roll. It goes into a client release with the same root threshold of two, and the first two root keys keep signing, which clients of both releases accept.
+A root key can be added without a roll. It goes into a client release with the same root threshold, and the earlier root keys keep signing, which clients of both releases accept.
 
-With three root keys, a lost YubiKey leaves two that sign, and a replacement key goes into the next client release. If fewer root keys are left than the root threshold, nothing can sign the next intermediate key list, and every client needs a release with new root keys before the last list expires. That is the case after one loss while there are two root keys, and after two losses once there are three.
+If fewer root keys are left than the root threshold, nothing can sign the next intermediate key list, and every client needs a release with new root keys before the last list expires.
 
-## Changes per repository
+## Hex.pm
 
-### specifications
+The `hexpm` repository at `https://repo.hex.pm` and every organization repository of hex.pm are signed with root keys.
 
-`registry/signed.proto` changes as above. `registry-v2.md` gets the key list files, the freshness header, the verification steps and the freshness check. In `security/supply-chain/signing.md` the "Key Management" section is rewritten and the chain of trust comes off "Planned Improvements". The repository gets test vectors that every client implementation runs: a valid file, an expired list, a revoked key, a list with a lower version, a list with the same version and a different payload, a signature with the prefix of another tier, a signature with the prefix of another resource, a signing key list with an `expires_at` that is too far ahead, and a freshness header that is missing, expired, signed by an unknown key or made for another payload.
+| Key | Number | Algorithm | Held in |
+|---|---|---|---|
+| Root keys | 2, with a root threshold of 2 | ECDSA P-384 | One YubiKey each, offline |
+| Intermediate key | 1 | ECDSA P-256 | Cloud KMS HSM, in a Google Cloud project of its own |
+| Signing key | 1 | ECDSA P-256 | Cloud KMS, in the project of hex.pm |
+| Freshness key | 1 | ECDSA P-256 | The secret store of the CDN service that serves the repository |
 
-### hex_core
+The root public keys and their fingerprints are at https://hex.pm/docs/public-keys.
 
-`hex_pb_signed` is regenerated. `hex_registry` signs with a list of signing keys, where a key is a private key or a function that signs. Its functions that sign and verify take the kind of resource. It builds and signs both lists and verifies as above. `hex_repo` fetches the key list files. `hex_core:default_config/0` replaces `repo_public_key` for hex.pm with the root public keys and `min_version`. Custom repositories are configured with root public keys or with `repo_public_key`. `hex_repo` passes the `x-hex-freshness` header to `hex_registry`, which parses it and gets the freshness check.
+| Item | Period |
+|---|---|
+| Intermediate key list | Valid for 12 months, signed again every 6 months |
+| Signing key list | Valid for 30 days, signed again every 7 days by a scheduled job |
+| Freshness header | `expires` is 23 to 24 hours after the response |
 
-### hex
+The CDN signs the freshness header. hex.pm stores the SHA-256 of the payload with each registry file, and the CDN signs that hash without reading the file. A stale copy at the CDN or in its origin gets a current header.
 
-Hex vendors the new hex_core, and `Hex.Repo` replaces `@hexpm_public_key` with the root keys. `Hex.Registry.Server` stores the lists, runs the key list update, drops cached entries as described under client verification, and prints the retiring warning. It runs the freshness check on every registry response and stores the payload hash of each cached entry. It also gets error messages for an expired list, a revoked key, a list with an expiry that is too far ahead, and a freshness header that is missing, expired or not valid. `mix hex.repo add` and `mix hex.repo set` get `--root-key PATH`, which configures the repository with a root public key and can be given more than once, and `--root-threshold N`. `mix hex.registry build` doesn't change.
-
-### hexpm
-
-`Storage.sign_and_gzip/1` signs through KMS with the configured signing keys, and fills field 2 from the old RSA key while one is configured. It stores the SHA-256 of the payload as metadata on each registry object. `HEXPM_SIGNING_KEY` becomes optional in `config/runtime.exs`. Development and test environments sign with a local key. A publish signs three files and a full rebuild signs every file. The latency per publish and the KMS quota for a rebuild haven't been measured.
-
-At boot hexpm fetches both lists and checks that the signing key list verifies against the configured root public keys and lists every configured signing key as active. It refuses to start otherwise.
-
-A job rebuilds every registry file and policy of every repository and purges the CDN. The public keys page lists the root keys and the revoked RSA key. `diff`, `preview` and `hexdocs` get the new hex_core and keep the lists in memory.
-
-### hexpm-ops
-
-Terraform creates the signing key in KMS, with permission to sign for the hexpm service account and with data access audit logs. Terraform also creates the Google Cloud project and the KMS key for the intermediate key, and the scheduled job in that project that re-signs the signing key list. That job can write only the `keys/signing` object of the repository bucket. One script signs a changed signing key list with the KMS key, another signs an intermediate key list with two YubiKeys, one after the other. Both verify the result, upload it and purge the CDN. The Fastly `repo` service gets the freshness key in its secret store. It reads the payload hash from the object metadata and adds the header to `200` and `304` responses. An alert fires when the signing key list has less than 14 days left, when the intermediate key list has less than 90 days left, or when a check finds a registry response without a valid freshness header. Staging gets its own root keys, intermediate key, signing key and freshness key, and every step runs there first.
-
-### Outside the hexpm organization
-
-rebar3 vendors the new hex_core. Gleam needs everything under [Format](#format) and [Client verification](#client-verification) in the `hexpm` crate of the `gleam-lang/gleam` repository, and the root keys in the compiler. Mirrors and proxies must serve `keys/intermediate` and `keys/signing`, pass the `x-hex-freshness` header through and honor `Cache-Control`. Proxies that verify hex.pm's signature with the old key need the new format before the cutoff. Artifactory and Cloudsmith may be among them. Nobody has checked that, or whether they pass paths and headers that they don't know.
-
-## This rotation
-
-1. Check that each YubiKey has firmware 5.7.0 or later, and generate a root key on each one. Create the intermediate key and the new signing key in KMS, and the freshness key in the Fastly secret store. Sign intermediate key list version 1 with both root keys and signing key list version 1 with the intermediate key.
-2. Merge the specification and release hex_core with the new format and the new verification. `default_config/0` keeps the RSA key in this release.
-3. Publish the key list files. Deploy hexpm so every file carries field 3, with field 2 still signed by the old RSA key. Deploy the Fastly `repo` service so registry responses carry the freshness header. Run the rebuild job and confirm the CDN serves the new files, the key list files and the header. Released clients keep working because they read only field 2.
-4. Tell the operators of the mirrors in the hex.pm documentation what [Mirrors and proxies](#mirrors-and-proxies) requires. Remove a mirror from the documentation if it doesn't meet that before step 5.
-5. Release hex_core with the root keys in `default_config/0`. Release Hex, rebar3 and Gleam with the new verification and the root keys, and bump hex_core in `diff`, `preview` and `hexdocs`. These require field 3, the key list files and the freshness header, so none of them ships before step 3 is confirmed. A release with the root keys and without the new verification isn't possible, because a root key doesn't sign registry files. From their release on, upgraded clients reject files signed only with the old key.
-6. Announce a cutoff date in the incident blog post and the user email. The announcement says that an upgraded client needs a mirror that meets the rules for mirrors.
-7. At the cutoff, deploy hexpm without the old key and run the rebuild job. After no SecretSync resource, Pod or Job template references `hexpm-signing-key` version 1, destroy that version. Field 2 is then 256 zero bytes, which released clients reject through their ordinary bad-signature path. An absent field 2 would crash released hex_core on a failed map match in `decode_and_verify_signed/2`.
-
-At the cutoff a released client fails on files it has to fetch. Hex prints its existing signature error, which points at https://hex.pm/docs/public_keys. Released Hex with a cached entry for a package prints "Failed to fetch record" and continues on the cached data (`Hex.Registry.Server.write_result/4`), so a project with a lock file and a warm cache keeps building until it needs a package or version it hasn't cached.
-
-Clients that are never upgraded keep accepting signatures from the old key for as long as they run. Users on Elixir versions older than Hex main supports (`~> 1.12`) can only continue with `HEX_UNSAFE_REGISTRY=1`.
+Registry files also carry the `signature` field, an RSA signature by the key that clients were configured with before root keys. Clients that verify with root keys don't read it.
