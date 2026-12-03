@@ -62,7 +62,7 @@ Each key names its algorithm:
 | `KEY_ALGORITHM_ECDSA_P256_SHA256` | ECDSA | P-256 | ECDSA with SHA-256, the DER-encoded Ecdsa-Sig-Value |
 | `KEY_ALGORITHM_ECDSA_P384_SHA384` | ECDSA | P-384 | ECDSA with SHA-384, the DER-encoded Ecdsa-Sig-Value |
 
-A public key is a DER-encoded SubjectPublicKeyInfo.
+A public key is a DER-encoded SubjectPublicKeyInfo. For the ECDSA algorithms it names the curve by its object identifier and holds the uncompressed point, so a key of an algorithm has a fixed length and starts with fixed bytes. A client doesn't accept a key in another encoding. Keys are compared by the bytes of `public_key`, so each key has one `public_key` and one `key_id`.
 
 Every algorithm belongs to a **family**, and the two algorithms above are in the ECDSA family. A later version of this specification can add algorithms of a stronger family, such as a post-quantum one. A repository then has keys of both families in one tier and signs with all of them. A client verifies with the keys of the strongest family that it implements, and requires a signature of that family once the tier has a key of it. A client skips the keys of an algorithm that it doesn't implement, so a client released before the new family keeps verifying with the ECDSA keys.
 
@@ -145,7 +145,9 @@ The intermediate key list holds two sets of keys. `intermediate_keys` are the ke
 
 As many root keys as the root threshold sign the list, each one marked `KEY_ACTIVE` or `KEY_RETIRING` in it. During a root roll that many old root keys and that many new ones sign it, so clients released before and after the roll can verify it.
 
-A root key that a list marks `KEY_REVOKED` stays in `root_keys` with that status in every later list. A client would trust the key again if a later list left it out.
+A root key that a list marks `KEY_REVOKED` stays in `root_keys` with that status in every later list, until no client in use is configured with the key. A client without stored lists would trust the key again if a later list left it out, and a client that is configured with the key and has stored a list with it revoked rejects a later list that doesn't have it revoked.
+
+The `expires_at` of the list is at most 400 days ahead, which is the [limit that clients enforce](#terms).
 
 `min_signing_keys_version` is the lowest `version` of the signing key list that clients accept. A list that revokes an intermediate key sets it to the version of the published signing key list, and no later list lowers it.
 
@@ -192,7 +194,7 @@ The procedures below use these terms with one meaning each.
 **Valid signature entry.** A `Signature` entry is valid for a key, a prefix and a payload if all of these are true:
 
 - `key_id` equals the SHA-256 of the key's `public_key`.
-- The client implements the key's `algorithm`, and `public_key` is a key of that algorithm.
+- The client implements the key's `algorithm`, and `public_key` is a key of that algorithm in the encoding that [Keys](#keys) gives.
 - `signature` verifies over `prefix || payload` with that key and that algorithm.
 
 An entry that isn't valid is ignored. It isn't an error, and the client continues with the next entry.
@@ -208,14 +210,15 @@ An entry that isn't valid is ignored. It isn't an error, and the client continue
 **Valid freshness entry.** An entry of the freshness header is valid for a key and a payload hash if all of these are true:
 
 - `key` equals the SHA-256 of the key's `public_key`.
-- The client implements the key's `algorithm`, and `public_key` is a key of that algorithm.
+- The client implements the key's `algorithm`, and `public_key` is a key of that algorithm in the encoding that [Keys](#keys) gives.
 - `sig` verifies over `"hex-registry-freshness\n" || expires || payload hash` with that key and that algorithm, where `expires` is 8 bytes big-endian.
+- `expires` is at most 60 days after the client's current time. A freshness key is named by a signing key list, and no such list is valid for longer.
 
 An entry that isn't valid is ignored, like a signature entry.
 
 **Expired.** A list is expired if its `expires_at` is lower than or equal to the client's current time, and an entry of the freshness header if its `expires` is.
 
-**Too far ahead.** A signing key list is too far ahead if its `expires_at` is more than 60 days after the client's current time. It bounds how long a list stays valid from the time a client checks it. It doesn't bound the age of the list. The intermediate key list has no such limit, because only a root key can sign it.
+**Too far ahead.** A signing key list is too far ahead if its `expires_at` is more than 60 days after the client's current time, and an intermediate key list if its `expires_at` is more than 400 days after it. It bounds how long a list stays valid from the time a client checks it. It doesn't bound the age of the list.
 
 **Error.** A procedure that raises an error stops. The command fails with a message that names the error. The client doesn't use or cache the file that caused the error, and its stored state stays as it was. [Errors and warnings](#errors-and-warnings) lists every error and the one case where an error becomes a warning.
 
@@ -237,7 +240,7 @@ A file that the client can't decode raises the same error as a file without a va
 
 A client without stored state, such as a CI machine with an empty cache, starts every command with the start values.
 
-A client release sets `min_version` to the version of the newest intermediate key list at the time of the release. If the stored intermediate key list has a `version` below `min_version`, the client deletes both stored lists before it does anything else. This occurs after a client upgrade.
+A client release sets `min_version` to the version of the newest intermediate key list at the time of the release. If the stored intermediate key list has a `version` below `min_version`, the stored lists are **outdated**: the client doesn't verify with them, and a key list update doesn't compare versions with them. The client keeps them until that update. The root keys that the outdated intermediate key list has as not usable stay untrusted and have to stay not usable in the new list, and the update compares the keys of the outdated lists with the new lists to find revoked keys. This occurs after a client upgrade.
 
 The **trusted root keys** are the strongest keys of the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. The family is the one of the configured root keys, so a list that revokes the root keys of the strongest family doesn't make the client verify with the root keys of another one. For an intermediate key list that the client checks, the keys that this list marks `KEY_REVOKED` are left out too, so a root key that a list revokes doesn't count as its signer. A client with fewer trusted root keys than its root threshold accepts no intermediate key list and needs a release with new root keys.
 
@@ -301,8 +304,8 @@ update_key_lists():
             warn with the error, and return
         raise the error
 
-    revoked = the keys that are usable in the stored lists
-              and aren't usable in intermediate and signing
+    revoked = the keys that are usable in the stored lists, also in
+              outdated ones, and aren't usable in intermediate and signing
     store intermediate, signing and the current time
     if revoked isn't empty:
         for every repository that uses these root keys:
@@ -312,6 +315,11 @@ update_key_lists():
 
 newest_intermediate_list():
     list = fetch keys/intermediate, or raise key_list_unavailable
+    if an entry of list.root_keys names an ECDSA algorithm
+            and isn't a key of it in the encoding that Keys gives:
+        raise untrusted_key_list
+    if list isn't signed by root_threshold of the trusted root keys:
+        raise untrusted_key_list
     known = version of the stored intermediate key list, or min_version
     if list.version < known:
         raise key_list_rollback
@@ -319,10 +327,13 @@ newest_intermediate_list():
     if there is a stored list and list.version == stored.version
             and list.payload != stored.payload:
         raise key_list_conflict
-    if list isn't signed by root_threshold of the trusted root keys:
+    if a configured root key isn't usable in the root_keys of the stored
+            or outdated list and list.root_keys doesn't have it as not usable:
         raise untrusted_key_list
     if list is expired:
         raise key_list_expired
+    if list is too far ahead:
+        raise key_list_expiry_too_far
     return list
 
 newest_signing_list(intermediate):
@@ -345,7 +356,11 @@ newest_signing_list(intermediate):
     return list
 ```
 
+The signatures of the intermediate key list are checked before its version, so a list that the root keys didn't sign raises `untrusted_key_list` whatever its version is.
+
 A stored signing key list that isn't signed by a usable intermediate key doesn't count for the rollback check. This is the case after a root key revokes the intermediate key that signed it. The `min_signing_keys_version` of the intermediate key list, which is 0 when absent, then keeps the client from accepting an older signing key list that another intermediate key signed.
+
+A root key entry in another encoding wouldn't match the configured root key that its status is for, so the list is rejected. An entry with an absent or unknown algorithm is skipped.
 
 ### Freshness check
 
@@ -395,11 +410,11 @@ The signing key list is signed, so only the repository can turn the check off by
 | Name | Raised when | Result |
 |---|---|---|
 | `key_list_unavailable` | The client can't fetch a key list file. | See below |
-| `untrusted_key_list` | A key list isn't signed by the keys that the client trusts for it. | See below |
+| `untrusted_key_list` | A key list isn't signed by the keys that the client trusts for it. Or an entry of `root_keys` in the intermediate key list names an ECDSA algorithm and isn't in the encoding that [Keys](#keys) gives, or the list doesn't have a configured root key as not usable that the stored list has as not usable. Or a key list file is larger than 65,536 bytes uncompressed. | See below |
 | `key_list_rollback` | A key list has a lower `version` than the stored one, or than `min_version`, or the signing key list has a lower `version` than `min_signing_keys_version`. | See below |
 | `key_list_conflict` | A key list has the same `version` as the stored one and a different `payload`. | See below |
 | `key_list_expired` | A fetched key list is expired. | See below |
-| `key_list_expiry_too_far` | The signing key list has an `expires_at` more than 60 days ahead. | See below |
+| `key_list_expiry_too_far` | The signing key list has an `expires_at` more than 60 days ahead, or the intermediate key list more than 400 days ahead. | See below |
 | `untrusted_signature` | A registry file isn't signed by a usable signing key, also after one key list update in this command. | The command fails. |
 | `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no entry that one of the strongest keys of the usable freshness keys signed for the hash of the payload. | The command fails. |
 | `freshness_expired` | Every entry of the freshness header that one of the strongest keys of the usable freshness keys signed for the payload is expired. | The command fails. |
@@ -458,7 +473,11 @@ A client that doesn't implement a family verifies with the keys of the families 
 
 ### File size
 
-The scheme sets no maximum size for a file. A client sets limits of its own.
+The scheme sets no maximum size for a registry file. A client sets limits of its own.
+
+A key list file is at most 65,536 bytes uncompressed. A client decodes the payload of a key list before it has verified the signatures, because the list names the root keys that it revokes.
+
+A client counts the `signatures` entries of a message on the encoded bytes before it decodes them, so a message with more than 16 costs no more than reading it. An entry is a length-delimited field with the number of `signatures`. A message that the client can't read to its end when it counts has more than 16.
 
 ### Mirrors and proxies
 
