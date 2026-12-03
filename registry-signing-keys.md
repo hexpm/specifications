@@ -229,7 +229,7 @@ A file that the client can't decode raises the same error as a file without a va
 | Stored intermediate key list, in its signed form | Per set of configured root keys and root threshold | None |
 | Stored signing key list, in its signed form | Per set of configured root keys and root threshold | None |
 | Time of the last key list update | Per set of configured root keys and root threshold | None |
-| Cached registry entries, with the ETag and the payload hash of each | Per repository | None |
+| Cached registry entries, with the ETag, the payload hash and the freshness expiry of each | Per repository | None |
 
 `hexpm` and every `hexpm:ORG` repository have the same configured root keys and root threshold, so they share the stored lists. A client reads the version and the revoked root keys from its stored intermediate key list, so lists that were stored for a lower root threshold aren't the stored lists of a repository with a higher one. Hex keeps the state in its registry cache under `~/.hex`. hex_core takes the stored lists in its config and returns the lists it selected.
 
@@ -365,6 +365,8 @@ check_freshness(response, payload_hash):
         raise untrusted_freshness
     if every entry in valid is expired:
         raise freshness_expired
+    store the latest expires in valid as the freshness expiry
+        of the cached entry
 
 valid_entries(entries, payload_hash):
     list = stored signing key list
@@ -382,7 +384,7 @@ After `untrusted_freshness` on a `304`, the client fetches the file again withou
 
 A header with more than 16 entries has no valid entries.
 
-The signing key list is signed, so only the repository can turn the check off by leaving `freshness_keys` empty.
+The signing key list is signed, so only the repository can turn the check off by leaving `freshness_keys` empty. A response that the client accepts with the check off leaves its cached entry without a freshness expiry.
 
 ### Errors and warnings
 
@@ -397,17 +399,20 @@ The signing key list is signed, so only the repository can turn the check off by
 | `untrusted_signature` | A registry file isn't signed by a usable signing key, also after one key list update in this command. | The command fails. |
 | `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no entry that one of the strongest keys of the usable freshness keys signed for the hash of the payload. | The command fails. |
 | `freshness_expired` | Every entry of the freshness header that one of the strongest keys of the usable freshness keys signed for the payload is expired. | The command fails. |
+| `cache_expired` | The client can't fetch a registry file, and the freshness expiry of its cached entry is lower than or equal to the client's current time. | The command fails. |
 | `root_keys_retiring` | No configured root key is `KEY_ACTIVE` in the stored intermediate key list. | Warning. The command continues, and the client verifies with its trusted root keys as before. The message names `retires_at` and tells the user to install a newer release of the client. |
 
 The stored lists are usable if both are stored, neither is expired, the root threshold of the trusted root keys signed the intermediate key list, and one of its usable intermediate keys signed the signing key list. A client checks that each time it uses them, because its root keys and its root threshold can have changed since it stored them.
 
 The six key list errors have one of two results. If the stored lists are usable, the client prints the error as a warning and continues with them. Otherwise the command fails, because the client has no list to verify a file with.
 
-A message for `key_list_expired`, `key_list_expiry_too_far` or `freshness_expired` names the expiry time and the local time, because a wrong clock causes the same error.
+A message for `key_list_expired`, `key_list_expiry_too_far`, `freshness_expired` or `cache_expired` names the expiry time and the local time, because a wrong clock causes the same error.
 
 ### Cached entries
 
-An unreachable repository isn't one of the errors above. If the client can't fetch a registry file, Hex uses its cached entry, as long as its stored lists are usable.
+If the client can't fetch a registry file, Hex uses its cached entry, as long as its stored lists are usable and the freshness expiry of the entry is later than the client's current time. A response with a status other than `200` or `304` is a fetch that failed. After the freshness expiry the command fails with `cache_expired`: the repository no longer states that the entry is current, and a mirror that answers with errors would otherwise keep the client on the entry for longer than it can by replaying a response.
+
+A cached entry without a freshness expiry is used after a failed fetch without that limit. Hex in offline mode sends no requests and uses its cached entries whatever their freshness expiry.
 
 On a `304`, Hex keeps using the cached entry if the response passes `check_freshness`. Hex verified the signature of the entry when it fetched it and doesn't verify it again. A list that revokes the key that signed the entry drops it.
 
@@ -443,7 +448,7 @@ A client that doesn't implement a family verifies with the keys of the families 
 ### Freshness
 
 - A mirror or proxy can replay a response until the `expires` of its freshness header.
-- A client uses its cached entries when a fetch fails. Someone who controls the connection can answer with errors and keep such a client on its cached entries until its stored signing key list expires. They can't give it a file that it hasn't verified before.
+- A client uses a cached entry when a fetch fails. Someone who controls the connection or the mirror can answer with errors and keep such a client on a cached entry until the freshness expiry of the entry, which is the same limit as for a replayed response. They can't give it a file that it hasn't verified before.
 - Whoever holds a freshness key can make an old file pass as current until a list revokes the key. They can't change the content of a file, which the signing key covers.
 - A client whose clock is ahead by more than the freshness period rejects every response. A client whose clock is behind by more than the validity of a new signing key list rejects that list.
 
