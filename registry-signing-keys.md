@@ -410,7 +410,7 @@ A message for `key_list_expired`, `key_list_expiry_too_far`, `freshness_expired`
 
 ### Cached entries
 
-If the client can't fetch a registry file, Hex uses its cached entry, as long as its stored lists are usable and the freshness expiry of the entry is later than the client's current time. A response with an error status is a fetch that failed. After the freshness expiry the command fails with `cache_expired`: the repository no longer states that the entry is current, and a mirror that answers with errors would otherwise keep the client on the entry for longer than it can by replaying a response.
+If the client can't fetch a registry file, Hex uses its cached entry, as long as its stored lists are usable and the freshness expiry of the entry is later than the client's current time. A response with a status other than `200` or `304` is a fetch that failed. After the freshness expiry the command fails with `cache_expired`: the repository no longer states that the entry is current, and a mirror that answers with errors would otherwise keep the client on the entry for longer than it can by replaying a response.
 
 A cached entry without a freshness expiry is used after a failed fetch without that limit. Hex in offline mode sends no requests and uses its cached entries whatever their freshness expiry.
 
