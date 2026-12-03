@@ -13,27 +13,37 @@ All registry files are signed:
 | `/names` | List of package names |
 | `/versions` | All package versions |
 | `/packages/{name}` | Per-package metadata |
+| `/repos/{repo}/policies/{name}` | Dependency policy of an organization |
 
 ### Signature Format
 
 Registry files use a [`Signed` protobuf wrapper](../../registry/signed.proto).
-See [Registry v2](../../registry-v2.md) for full specification.
+See [Registry v2](../../registry-v2.md) and
+[Registry signing keys](../../registry-signing-keys.md) for the full
+specification.
 
-### Algorithm
+### Keys
 
-| Parameter | Value |
-|-----------|-------|
-| Signature algorithm | RSA-PKCS1-SHA512 |
-| Key size | 2048 bits |
-| Payload | Raw protobuf bytes (before signing) |
+| Key | Signs | Algorithm |
+|-----|-------|-----------|
+| Root keys | The intermediate key list, two of them together | ECDSA P-384 with SHA-384 |
+| Intermediate key | The signing key list | ECDSA P-256 with SHA-256 |
+| Signing key | The registry files | ECDSA P-256 with SHA-256 |
+| Freshness key | The `x-hex-freshness` response header | ECDSA P-256 with SHA-256 |
+
+Registry files also carry an RSA-PKCS1-SHA512 signature by a 2048-bit key, for
+clients that are configured with a single public key.
 
 ### Public Key Distribution
 
-The hex.pm public key is:
+The hex.pm root public keys are:
 
 - Hardcoded in official client libraries
-- Available at https://hex.pm/docs/public_keys
+- Available at https://hex.pm/docs/public-keys
 - Should be verified out-of-band
+
+Clients fetch the intermediate, signing and freshness public keys in the key
+lists `/keys/intermediate` and `/keys/signing`.
 
 ### Verification Process
 
@@ -42,15 +52,20 @@ sequenceDiagram
     participant Client
     participant CDN as repo.hex.pm
 
+    Client->>CDN: Fetch key lists (at most every 24 hours)
+    CDN-->>Client: keys/intermediate, keys/signing
+    Client->>Client: Verify intermediate key list with root keys
+    Client->>Client: Verify signing key list with intermediate key
     Client->>CDN: Fetch registry file (gzip)
-    CDN-->>Client: Compressed data
+    CDN-->>Client: Compressed data, x-hex-freshness header
     Client->>Client: Decompress
     Client->>Client: Parse Signed protobuf
-    Client->>Client: Verify RSA-PKCS1-SHA512 signature
-    alt Signature valid
+    Client->>Client: Verify signature with signing key
+    Client->>Client: Verify freshness header with freshness key
+    alt Signature and freshness valid
         Client->>Client: Parse inner payload
         Client->>Client: Verify repository field
-    else Signature invalid
+    else Signature or freshness invalid
         Client->>Client: ABORT - possible tampering
     end
 ```
@@ -107,7 +122,7 @@ sequenceDiagram
 |----------|-------------|
 | Integrity | Detect tampering with registry/artifacts |
 | Authenticity | Confirm data came from hex.pm |
-| Freshness | Combined with caching headers |
+| Freshness | The file was served in the last 24 hours |
 
 ### What Signing Does NOT Provide
 
@@ -123,20 +138,16 @@ sequenceDiagram
 
 ## Key Management
 
-### Current State
+| Key | Protection | Replaced by |
+|-----|------------|-------------|
+| Root keys | One YubiKey each, offline; two sign together | A client release |
+| Intermediate key | Cloud KMS HSM, in a Google Cloud project of its own | The root keys, without a client release |
+| Signing key | Cloud KMS; the registry service can sign and can't export the key | The intermediate key, without a client release |
+| Freshness key | Secret store of the CDN service | The intermediate key, without a client release |
 
-| Aspect | Status |
-|--------|--------|
-| Key count | Single signing key for all registry files |
-| Protection | Infrastructure security controls |
-| Rotation | Never performed; highly disruptive (breaks all clients until updated) |
-| Transparency | Key changes are implicitly visible |
-
-### Planned Improvements
-
-| Feature | Description | Status |
-|---------|-------------|--------|
-| Chain of trust | Offline root key signs operational signing keys | Future |
+Clients learn of a replaced or revoked key from the key lists, which they fetch
+at most 24 hours apart. See
+[Registry signing keys](../../registry-signing-keys.md#replacing-keys).
 
 ## Future: Attestation Signing
 

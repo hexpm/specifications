@@ -6,6 +6,7 @@
   * [HTTP API](./http_api.md)
   * [ETS registry format](./registry-v1.md) (Deprecated)
   * [New registry format](./registry-v2.md)
+  * [Registry signing keys](./registry-signing-keys.md)
   * [Tarball format](./package_tarball.md)
   * [Package metadata](./package_metadata.md)
 ## Related specifications

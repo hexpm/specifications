@@ -13,6 +13,8 @@ See the [HTTP API documentation](./http_api.md).
   * `/names` - [Registry v2](https://github.com/hexpm/specifications/blob/master/registry-v2.md)
   * `/versions` - [Registry v2](https://github.com/hexpm/specifications/blob/master/registry-v2.md)
   * `/packages/PACKAGE` - [Registry v2](https://github.com/hexpm/specifications/blob/master/registry-v2.md)
+  * `/keys/intermediate` - (optional) [Registry signing keys](https://github.com/hexpm/specifications/blob/master/registry-signing-keys.md)
+  * `/keys/signing` - (optional) [Registry signing keys](https://github.com/hexpm/specifications/blob/master/registry-signing-keys.md)
   * `/tarballs/PACKAGE-VERSION.tar` - [Package tarball](https://github.com/hexpm/specifications/blob/master/package_tarball.md)
   * `/docs/PACKAGE-VERSION.tar.gz` - (optional) Gzipped tarball containing documentation files for the package release
   * `/registry.ets.gz` - [Registry v1](https://github.com/hexpm/specifications/blob/master/registry-v1.md) (DEPRECATED!)
@@ -29,7 +31,7 @@ A repository can optionally sign its registry. The public key should be provided
 
 ### Registry v2 signing
 
-The signing is defined in the registry v2 specification as it is not part of the resource delivery.
+The signing is defined in the [registry v2 specification](./registry-v2.md#signing) and in [Registry signing keys](./registry-signing-keys.md). A repository that signs with root keys serves the key list files `/keys/intermediate` and `/keys/signing`, and sends the `x-hex-freshness` header on registry responses if it has freshness keys.
 
 ### Mirroring
 
@@ -39,7 +41,9 @@ The repository can be mirrored by setting up a caching proxy in front of it. All
   * Respect `Cache-Control` headers from the upstream
   * Support conditional requests (`If-None-Match`, `If-Modified-Since`) to minimize bandwidth
 
-Since the registry is signed, mirrors do not need to be trusted, clients can verify the authenticity of registry data using the repository's public key.
+A mirror of a repository that signs with root keys must also serve the key list files and pass the `x-hex-freshness` response header through with the response that it belongs to. See [Mirrors and proxies](./registry-signing-keys.md#mirrors-and-proxies).
+
+Since the registry is signed, mirrors do not need to be trusted, clients can verify the authenticity of registry data using the repository's keys.
 
 Note: Private repository endpoints (`/repos/REPO/*`) require authentication and should not be mirrored on public infrastructure.
 
@@ -60,9 +64,9 @@ Hex.pm supports private repositories for organizations, they can be accessed at 
   * `/repos/REPO/tarballs/PACKAGE-VERSION.tar`
   * `/repos/REPO/docs/PACKAGE-VERSION.tar.gz` - (optional)
 
-### Private key
+### Public keys
 
-Go to https://hex.pm/docs/public_keys to get Hex.pm's public key used to sign the registry.
+Hex.pm signs its registry with [root keys](./registry-signing-keys.md#hexpm). Go to https://hex.pm/docs/public-keys to get Hex.pm's root public keys. The key list files are served for the `hexpm` repository only, and organization repositories use them.
 
 ## Client Implementation Reference
 
@@ -79,7 +83,7 @@ Used by: `mix deps.get`, `mix deps.update`, `rebar3 get-deps`, `gleam add`
 | Repo | `/packages/PACKAGE` | Get package releases, dependencies, and checksums |
 | Repo | `/tarballs/PACKAGE-VERSION.tar` | Download package tarball |
 
-The registry endpoints return signed protobuf data as specified in [Registry v2](registry-v2.md).
+The registry endpoints return signed protobuf data as specified in [Registry v2](registry-v2.md). A client that verifies with root keys also fetches `/keys/intermediate` and `/keys/signing`, see [Registry signing keys](registry-signing-keys.md).
 
 ### Package Publishing
 
