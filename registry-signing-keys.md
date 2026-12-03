@@ -330,8 +330,6 @@ newest_signing_list(intermediate):
     return list
 ```
 
-The client sends the ETag of a stored list with the fetch. A `304` means that the fetched list is the stored one, and the checks run on it as on any other list.
-
 A stored signing key list that isn't signed by a usable intermediate key doesn't count for the rollback check. This is the case after a root key revokes the intermediate key that signed it.
 
 ### Freshness check
@@ -369,7 +367,7 @@ The first update keeps the key lists current for a client whose responses are al
 
 The second update covers a freshness key that the repository added after the client's last update.
 
-After `untrusted_freshness` on a `304`, the client drops the cached entry and fetches the file again without an ETag, one time.
+After `untrusted_freshness` on a `304`, the client fetches the file again without an ETag, one time.
 
 The signing key list is signed, so only the repository can turn the check off by leaving `freshness_keys` empty.
 
@@ -396,7 +394,7 @@ A message for `key_list_expired`, `key_list_expiry_too_far` or `freshness_expire
 
 ### Cached entries
 
-An unreachable repository isn't one of the errors above. If the client can't fetch a registry file, Hex uses its cached entry.
+An unreachable repository isn't one of the errors above. If the client can't fetch a registry file, Hex uses its cached entry, as long as its stored lists are usable.
 
 On a `304`, Hex keeps using the cached entry if the response passes `check_freshness`. Hex verified the signature of the entry when it fetched it and doesn't verify it again. A list that revokes the key that signed the entry drops it.
 
@@ -408,7 +406,7 @@ A cached entry without a stored payload hash is fetched again without its ETag.
 
 ### Revoked keys
 
-The stored versions stop a client from accepting an older list in which a revoked key is still active. A client with stored state learns of a revocation within 24 hours.
+The stored versions stop a client from accepting an older list in which a revoked key is still active. A client with stored state learns of a revocation within 24 hours if it can fetch the key lists. Someone who controls the connection or the mirror can fail those fetches, and the client then continues with its stored lists until the stored signing key list expires.
 
 A client without stored state, such as a CI machine with an empty cache, fetches both lists on every run. Someone who controls the connection or the mirror can give it an older list until that list expires:
 
@@ -422,7 +420,7 @@ Someone who holds as many root keys as a client's root threshold can sign an int
 ### Freshness
 
 - A mirror or proxy can replay a response until the `expires` of its freshness header.
-- A client uses its cached entries when a fetch fails. Someone who controls the connection can answer with errors and keep such a client on its cached entries without a time limit. They can't give it a file that it hasn't verified before.
+- A client uses its cached entries when a fetch fails. Someone who controls the connection can answer with errors and keep such a client on its cached entries until its stored signing key list expires. They can't give it a file that it hasn't verified before.
 - Whoever holds a freshness key can make an old file pass as current until a list revokes the key. They can't change the content of a file, which the signing key covers.
 - A client whose clock is ahead by more than the freshness period rejects every response. A client whose clock is behind by more than the validity of a new signing key list rejects that list.
 
