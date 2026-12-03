@@ -320,15 +320,16 @@ newest_intermediate_list():
         raise untrusted_key_list
     if list isn't signed by root_threshold of the trusted root keys:
         raise untrusted_key_list
-    known = version of the stored intermediate key list, or min_version
+    stored = stored intermediate key list, or none if it is outdated
+    known = stored.version, or min_version without stored
     if list.version < known:
         raise key_list_rollback
-    stored = stored intermediate key list
     if there is a stored list and list.version == stored.version
             and list.payload != stored.payload:
         raise key_list_conflict
-    if a configured root key isn't usable in the root_keys of the stored
-            or outdated list and list.root_keys doesn't have it as not usable:
+    if the root_keys of the stored list, also of an outdated one, have a
+            configured root key with a status that isn't usable
+            and list.root_keys doesn't have it with such a status:
         raise untrusted_key_list
     if list is expired:
         raise key_list_expired
@@ -343,8 +344,8 @@ newest_signing_list(intermediate):
         raise untrusted_key_list
     if list.version < intermediate.min_signing_keys_version:
         raise key_list_rollback
-    stored = stored signing key list
-    if stored is signed by keys:
+    stored = stored signing key list, or none if it is outdated
+    if there is a stored list and it is signed by keys:
         if list.version < stored.version:
             raise key_list_rollback
         if list.version == stored.version and list.payload != stored.payload:
@@ -416,8 +417,8 @@ The signing key list is signed, so only the repository can turn the check off by
 | `key_list_expired` | A fetched key list is expired. | See below |
 | `key_list_expiry_too_far` | The signing key list has an `expires_at` more than 60 days ahead, or the intermediate key list more than 400 days ahead. | See below |
 | `untrusted_signature` | A registry file isn't signed by a usable signing key, also after one key list update in this command. | The command fails. |
-| `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no entry that one of the strongest keys of the usable freshness keys signed for the hash of the payload. | The command fails. |
-| `freshness_expired` | Every entry of the freshness header that one of the strongest keys of the usable freshness keys signed for the payload is expired. | The command fails. |
+| `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no [valid entry](#terms) for the hash of the payload and one of the strongest keys of the usable freshness keys. | The command fails. |
+| `freshness_expired` | Every such valid entry of the freshness header is expired. | The command fails. |
 | `cache_expired` | The client can't fetch a registry file, and the freshness expiry of its cached entry is lower than or equal to the client's current time. | The command fails. |
 | `root_keys_retiring` | No configured root key is `KEY_ACTIVE` in the stored intermediate key list. | Warning. The command continues, and the client verifies with its trusted root keys as before. The message names `retires_at` and tells the user to install a newer release of the client. |
 
