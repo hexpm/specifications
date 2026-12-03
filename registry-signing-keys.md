@@ -62,7 +62,9 @@ Each key names its algorithm:
 | `KEY_ALGORITHM_ECDSA_P256_SHA256` | ECDSA | P-256 | ECDSA with SHA-256, the DER-encoded Ecdsa-Sig-Value |
 | `KEY_ALGORITHM_ECDSA_P384_SHA384` | ECDSA | P-384 | ECDSA with SHA-384, the DER-encoded Ecdsa-Sig-Value |
 
-A public key is a DER-encoded SubjectPublicKeyInfo.
+A public key is a DER-encoded SubjectPublicKeyInfo. For the ECDSA algorithms it names the curve by its object identifier and has the point in uncompressed form. A public key in another encoding isn't a key of the algorithm. That includes a compressed point, explicit curve parameters and an encoding that isn't DER. Two keys are then the same key only if their encodings are the same bytes, which is how a client compares them.
+
+A client applies the same rule to its configured root keys. It reads a root key that it is given in another encoding, such as a PEM file with a compressed point, and stores it in this encoding.
 
 Every algorithm belongs to a **family**, and the two algorithms above are in the ECDSA family. A later version of this specification can add algorithms of a stronger family, such as a post-quantum one. A repository then has keys of both families in one tier and signs with all of them. A client verifies with the keys of the strongest family that it implements, and requires a signature of that family once the tier has a key of it. A client skips the keys of an algorithm that it doesn't implement, so a client released before the new family keeps verifying with the ECDSA keys.
 
@@ -119,15 +121,15 @@ A repository with freshness keys adds the response header `x-hex-freshness` to e
 x-hex-freshness: expires=1796300000; key=0f84facb7397...9f6e61e9; sig=MEUCIAr...fyzV
 ```
 
-The value is a list of entries separated by commas, one for each freshness key that signs. The repository sends it as one header field. An entry is a list of parameters separated by semicolons, each a name, `=` and a value. It has each of these three once, in any order:
+The value is a list of entries separated by commas, one for each freshness key that signs. The repository sends it as one header field. A client that receives several `x-hex-freshness` fields in one response joins their values with commas, in the order received, and reads the result as one value. An entry is a list of parameters separated by semicolons, each a name, `=` and a value. It has each of these three once, in any order:
 
 | Parameter | Value |
 |---|---|
-| `expires` | Unix time in seconds after which clients reject the response: decimal digits only, from 0 to 2^63 - 1 |
+| `expires` | Unix time in seconds after which clients reject the response: decimal digits only, from 0 to 2^63 - 1. Leading zeros are allowed |
 | `key` | SHA-256 of the key's DER-encoded SubjectPublicKeyInfo, as 64 lowercase hex digits |
 | `sig` | The signature, encoded as [Keys](#keys) gives for the algorithm of the key, in base64 with padding |
 
-Spaces and tabs before and after a comma, a semicolon and the first `=` of a parameter are ignored, and there is no other whitespace. A client ignores a parameter with another name. It ignores an entry that it can't parse: one that lacks one of the three parameters or has one twice, or whose value isn't as the table says.
+Spaces and tabs before and after a comma, a semicolon and the first `=` of a parameter are ignored, and there is no other whitespace. A client ignores a parameter with another name. It also ignores a part of an entry that is empty or has no `=`, such as the part after a semicolon at the end. It ignores an entry that it can't parse: one that lacks one of the three parameters or has one twice, or whose value isn't as the table says.
 
 The signature is over the SHA-256 of the file's `Signed.payload`, which the header doesn't carry: a client computes it from the body of a `200` and has it stored for a `304`.
 
@@ -163,7 +165,7 @@ An expired list makes every client fail on files that it has to fetch. A reposit
 
 ### Freshness header
 
-A repository that signs freshness lists its freshness keys in the signing key list and sends the header on every `200` and `304` response for a registry file. The `expires` of an entry is the time until which the repository states that the payload is the current one. The entry is over the SHA-256 of the `Signed.payload` of the file that the response is for. On a `304` that is the file that the ETag in the request names.
+A repository that signs freshness lists its freshness keys in the signing key list and sends the header on every `200` and `304` response for a registry file. The `expires` of an entry is the time until which the repository states that the payload is the current one. It is at most 7 days after the response, and clients reject an entry with a later one. The entry is over the SHA-256 of the `Signed.payload` of the file that the response is for. On a `304` that is the file that the ETag in the request names.
 
 A repository that doesn't sign freshness leaves `freshness_keys` empty, and clients then skip the check.
 
@@ -214,6 +216,8 @@ An entry that isn't valid is ignored, like a signature entry.
 **Expired.** A list is expired if its `expires_at` is lower than or equal to the client's current time, and an entry of the freshness header if its `expires` is.
 
 **Too far ahead.** A signing key list is too far ahead if its `expires_at` is more than 60 days after the client's current time. It bounds how long a list stays valid from the time a client checks it. It doesn't bound the age of the list. The intermediate key list has no such limit, because only a root key can sign it.
+
+An entry of the freshness header is too far ahead if its `expires` is more than 7 days after the client's current time. The limit bounds how long a mirror can replay a response whose entry has a wrong `expires`, also when no list revokes the freshness key.
 
 **Error.** A procedure that raises an error stops. The command fails with a message that names the error. The client doesn't use or cache the file that caused the error, and its stored state stays as it was. [Errors and warnings](#errors-and-warnings) lists every error and the one case where an error becomes a warning.
 
@@ -363,6 +367,9 @@ check_freshness(response, payload_hash):
     valid = valid_entries(entries, payload_hash)
     if valid is empty:
         raise untrusted_freshness
+    valid = the entries in valid that aren't too far ahead
+    if valid is empty:
+        raise freshness_expiry_too_far
     if every entry in valid is expired:
         raise freshness_expired
 
@@ -380,6 +387,8 @@ The second update covers a freshness key that the repository added after the cli
 
 After `untrusted_freshness` on a `304`, the client fetches the file again without an ETag, one time.
 
+A `304` answers a request that names a cached entry with its ETag. A `304` in answer to a request without an ETag has no payload hash that the client can check, so it raises `untrusted_freshness`. This applies to a repository without freshness keys too. The client doesn't fetch the file again for it.
+
 A header with more than 16 entries has no valid entries.
 
 The signing key list is signed, so only the repository can turn the check off by leaving `freshness_keys` empty.
@@ -395,15 +404,16 @@ The signing key list is signed, so only the repository can turn the check off by
 | `key_list_expired` | A fetched key list is expired. | See below |
 | `key_list_expiry_too_far` | The signing key list has an `expires_at` more than 60 days ahead. | See below |
 | `untrusted_signature` | A registry file isn't signed by a usable signing key, also after one key list update in this command. | The command fails. |
-| `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no entry that one of the strongest keys of the usable freshness keys signed for the hash of the payload. | The command fails. |
+| `untrusted_freshness` | A response has no `x-hex-freshness` header, or the header has no entry that one of the strongest keys of the usable freshness keys signed for the hash of the payload. Also a `304` in answer to a request without an ETag. | The command fails. |
 | `freshness_expired` | Every entry of the freshness header that one of the strongest keys of the usable freshness keys signed for the payload is expired. | The command fails. |
+| `freshness_expiry_too_far` | Every entry of the freshness header that one of the strongest keys of the usable freshness keys signed for the payload has an `expires` more than 7 days ahead. | The command fails. |
 | `root_keys_retiring` | No configured root key is `KEY_ACTIVE` in the stored intermediate key list. | Warning. The command continues, and the client verifies with its trusted root keys as before. The message names `retires_at` and tells the user to install a newer release of the client. |
 
 The stored lists are usable if both are stored, neither is expired, the root threshold of the trusted root keys signed the intermediate key list, and one of its usable intermediate keys signed the signing key list. A client checks that each time it uses them, because its root keys and its root threshold can have changed since it stored them.
 
 The six key list errors have one of two results. If the stored lists are usable, the client prints the error as a warning and continues with them. Otherwise the command fails, because the client has no list to verify a file with.
 
-A message for `key_list_expired`, `key_list_expiry_too_far` or `freshness_expired` names the expiry time and the local time, because a wrong clock causes the same error.
+A message for `key_list_expired`, `key_list_expiry_too_far`, `freshness_expired` or `freshness_expiry_too_far` names the expiry time and the local time, because a wrong clock causes the same error.
 
 ### Cached entries
 
@@ -445,7 +455,7 @@ A client that doesn't implement a family verifies with the keys of the families 
 - A mirror or proxy can replay a response until the `expires` of its freshness header.
 - A client uses its cached entries when a fetch fails. Someone who controls the connection can answer with errors and keep such a client on its cached entries until its stored signing key list expires. They can't give it a file that it hasn't verified before.
 - Whoever holds a freshness key can make an old file pass as current until a list revokes the key. They can't change the content of a file, which the signing key covers.
-- A client whose clock is ahead by more than the freshness period rejects every response. A client whose clock is behind by more than the validity of a new signing key list rejects that list.
+- A client whose clock is ahead by more than the freshness period rejects every response. A client whose clock is behind by more than the validity of a new signing key list rejects that list. A client whose clock is behind by more than 7 days less the freshness period rejects every response.
 
 ### File size
 
