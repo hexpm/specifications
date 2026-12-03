@@ -61,11 +61,10 @@ Each key names its algorithm:
 |---|---|---|---|
 | `KEY_ALGORITHM_ECDSA_P256_SHA256` | ECDSA | P-256 | ECDSA with SHA-256, the DER-encoded Ecdsa-Sig-Value |
 | `KEY_ALGORITHM_ECDSA_P384_SHA384` | ECDSA | P-384 | ECDSA with SHA-384, the DER-encoded Ecdsa-Sig-Value |
-| `KEY_ALGORITHM_ML_DSA_65` | ML-DSA | ML-DSA-65 of [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | The ML-DSA signature with an empty context, 3309 bytes |
 
-A public key is a DER-encoded SubjectPublicKeyInfo. For ML-DSA-65 that is the algorithm identifier `id-ml-dsa-65` without parameters and the 1952 bytes of the key, as in [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html).
+A public key is a DER-encoded SubjectPublicKeyInfo.
 
-The algorithms are in two **families**, ECDSA and ML-DSA, and ML-DSA is the stronger one. A repository can have keys of both families in one tier, and signs with all of them. A client verifies with the keys of the strongest family that it implements. A client that implements ML-DSA requires an ML-DSA signature once the tier has an ML-DSA key. A client that doesn't implement ML-DSA skips those keys and verifies with the ECDSA keys.
+Every algorithm belongs to a **family**, and the two algorithms above are in the ECDSA family. A later version of this specification can add algorithms of a stronger family, such as a post-quantum one. A repository then has keys of both families in one tier and signs with all of them. A client verifies with the keys of the strongest family that it implements, and requires a signature of that family once the tier has a key of it. A client skips the keys of an algorithm that it doesn't implement, so a client released before the new family keeps verifying with the ECDSA keys.
 
 ## Format
 
@@ -196,7 +195,7 @@ The procedures below use these terms with one meaning each.
 
 An entry that isn't valid is ignored. It isn't an error, and the client continues with the next entry.
 
-**Strongest keys of a set.** The strongest keys of a set of keys are the keys of one [family](#keys): the strongest family that the client implements and that the set has a key of. In a set with ECDSA and ML-DSA keys they are the ML-DSA keys for a client that implements ML-DSA, and the ECDSA keys for a client that doesn't. A set without a key that the client implements has none.
+**Strongest keys of a set.** The strongest keys of a set of keys are the keys of one [family](#keys): the strongest family that the client implements and that the set has a key of. In a set with keys of ECDSA and of a stronger family they are the keys of the stronger family for a client that implements it, and the ECDSA keys for a client that doesn't. A set without a key that the client implements has none.
 
 **Signed by a set of keys.** A message is signed by a set of keys if at least one of its `signatures` entries is valid for at least one of the strongest keys of the set. Nothing is signed by a set without strongest keys, which includes an empty set. A message with more than 16 `signatures` entries is signed by no set. [Signed bytes](#signed-bytes) gives the prefix and the payload of each message.
 
@@ -433,13 +432,13 @@ Someone who holds as many root keys as a client's root threshold can sign an int
 
 ### Algorithm families
 
-A client requires an ML-DSA signature only at a tier where it has a usable ML-DSA key, so the protection of ML-DSA starts at the lowest tier that has ML-DSA keys at every tier above. A repository with ML-DSA signing keys under ECDSA root keys is protected against a forged ECDSA signature of a registry file, and not against a forged ECDSA signature of a key list.
+A client requires a signature of a stronger family only at a tier where it has a usable key of that family, so the protection of the family starts at the lowest tier that has keys of it at every tier above. A repository with signing keys of a stronger family under ECDSA root keys is protected against a forged ECDSA signature of a registry file, and not against a forged ECDSA signature of a key list.
 
-At a tier with ML-DSA keys, a client that implements ML-DSA doesn't check the ECDSA signatures. Someone who can forge an ML-DSA signature can forge a message of that tier for such a client.
+At a tier with keys of a stronger family, a client that implements the family doesn't check the ECDSA signatures. Someone who can forge a signature of that family can forge a message of that tier for such a client.
 
-A client without stored state accepts an older signing key list that doesn't have the ML-DSA keys yet, until that list expires.
+A client without stored state accepts an older signing key list that doesn't have the keys of the stronger family yet, until that list expires.
 
-A client that doesn't implement ML-DSA verifies with the ECDSA keys only.
+A client that doesn't implement a family verifies with the keys of the families that it implements.
 
 ### Freshness
 
