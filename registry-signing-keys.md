@@ -499,7 +499,7 @@ The `hexpm` repository at `https://repo.hex.pm` and every organization repositor
 
 | Key | Number | Algorithm | Held in |
 |---|---|---|---|
-| Root keys | 2, with a root threshold of 2 | ECDSA P-384 | One YubiKey each, offline |
+| Root keys | 3, with a root threshold of 2 | ECDSA P-384 | One YubiKey each, offline |
 | Intermediate key | 1 | ECDSA P-256 | Cloud KMS HSM, in a Google Cloud project of its own |
 | Signing key | 1 | ECDSA P-256 | Cloud KMS, in the project of hex.pm |
 | Freshness key | 1 | ECDSA P-256 | The secret store of the CDN service that serves the repository |

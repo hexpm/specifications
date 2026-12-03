@@ -26,7 +26,7 @@ specification.
 
 | Key | Signs | Algorithm |
 |-----|-------|-----------|
-| Root keys | The intermediate key list, two of them together | ECDSA P-384 with SHA-384 |
+| Root keys | The intermediate key list, two of the three together | ECDSA P-384 with SHA-384 |
 | Intermediate key | The signing key list | ECDSA P-256 with SHA-256 |
 | Signing key | The registry files | ECDSA P-256 with SHA-256 |
 | Freshness key | The `x-hex-freshness` response header | ECDSA P-256 with SHA-256 |
