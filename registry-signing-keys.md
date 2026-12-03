@@ -147,6 +147,8 @@ As many root keys as the root threshold sign the list, each one marked `KEY_ACTI
 
 A root key that a list marks `KEY_REVOKED` stays in `root_keys` with that status in every later list. A client would trust the key again if a later list left it out.
 
+`min_signing_keys_version` is the lowest `version` of the signing key list that clients accept. A list that revokes an intermediate key sets it to the version of the published signing key list, and no later list lowers it.
+
 `KEY_RETIRING` on a root key tells users that a client update is coming. The repository publishes an intermediate key list that marks the old root keys as retiring with a `retires_at` date, while as many old root keys as the root threshold still sign it. A client released before the roll finds that none of its configured root keys is `KEY_ACTIVE`. After each key list update it prints a warning with the date and the update command. Clients don't enforce `retires_at`. An old client stops working after the old root keys stop signing lists. Without stored lists it fails at once. With stored lists it keeps them, and fails when its stored signing key list expires.
 
 ### Signing key list
@@ -328,6 +330,8 @@ newest_signing_list(intermediate):
     keys = usable keys in intermediate.intermediate_keys
     if list isn't signed by keys:
         raise untrusted_key_list
+    if list.version < intermediate.min_signing_keys_version:
+        raise key_list_rollback
     stored = stored signing key list
     if stored is signed by keys:
         if list.version < stored.version:
@@ -341,7 +345,7 @@ newest_signing_list(intermediate):
     return list
 ```
 
-A stored signing key list that isn't signed by a usable intermediate key doesn't count for the rollback check. This is the case after a root key revokes the intermediate key that signed it.
+A stored signing key list that isn't signed by a usable intermediate key doesn't count for the rollback check. This is the case after a root key revokes the intermediate key that signed it. The `min_signing_keys_version` of the intermediate key list, which is 0 when absent, then keeps the client from accepting an older signing key list that another intermediate key signed.
 
 ### Freshness check
 
@@ -390,7 +394,7 @@ The signing key list is signed, so only the repository can turn the check off by
 |---|---|---|
 | `key_list_unavailable` | The client can't fetch a key list file. | See below |
 | `untrusted_key_list` | A key list isn't signed by the keys that the client trusts for it. | See below |
-| `key_list_rollback` | A key list has a lower `version` than the stored one, or than `min_version`. | See below |
+| `key_list_rollback` | A key list has a lower `version` than the stored one, or than `min_version`, or the signing key list has a lower `version` than `min_signing_keys_version`. | See below |
 | `key_list_conflict` | A key list has the same `version` as the stored one and a different `payload`. | See below |
 | `key_list_expired` | A fetched key list is expired. | See below |
 | `key_list_expiry_too_far` | The signing key list has an `expires_at` more than 60 days ahead. | See below |
@@ -399,7 +403,7 @@ The signing key list is signed, so only the repository can turn the check off by
 | `freshness_expired` | Every entry of the freshness header that one of the strongest keys of the usable freshness keys signed for the payload is expired. | The command fails. |
 | `root_keys_retiring` | No configured root key is `KEY_ACTIVE` in the stored intermediate key list. | Warning. The command continues, and the client verifies with its trusted root keys as before. The message names `retires_at` and tells the user to install a newer release of the client. |
 
-The stored lists are usable if both are stored, neither is expired, the root threshold of the trusted root keys signed the intermediate key list, and one of its usable intermediate keys signed the signing key list. A client checks that each time it uses them, because its root keys and its root threshold can have changed since it stored them.
+The stored lists are usable if both are stored, neither is expired, the root threshold of the trusted root keys signed the intermediate key list, one of its usable intermediate keys signed the signing key list, and the signing key list's `version` isn't below `min_signing_keys_version`. A client checks that each time it uses them, because its root keys and its root threshold can have changed since it stored them.
 
 The six key list errors have one of two results. If the stored lists are usable, the client prints the error as a warning and continues with them. Otherwise the command fails, because the client has no list to verify a file with.
 
@@ -476,7 +480,7 @@ The last usable key of a family is taken out in the order of a replaced key: the
 
 A compromised key goes through the three steps of a replaced key. A list that revoked the old key before step 2 finished would make every client that had stored it reject the files not yet signed again or still cached.
 
-An intermediate key is replaced the same way one tier up. The root keys sign an intermediate key list with both intermediate keys active, and the new intermediate key signs the signing key list. Then the root keys sign an intermediate key list that revokes the old intermediate key. Clients then drop every signing key list that only the old intermediate key signed. Neither step needs the registry files to be signed again.
+An intermediate key is replaced the same way one tier up. The root keys sign an intermediate key list with both intermediate keys active, and the new intermediate key signs the signing key list. Then the root keys sign an intermediate key list that revokes the old intermediate key and sets `min_signing_keys_version` to the version of the published signing key list. Clients then drop every signing key list that only the old intermediate key signed. Neither step needs the registry files to be signed again.
 
 A freshness key is replaced like a signing key, without signing the registry files again. An intermediate key signs a signing key list with both freshness keys active, the repository signs the header with the new key, and a later list revokes the old one.
 
