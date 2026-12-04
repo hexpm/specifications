@@ -27,9 +27,9 @@ specification.
 | Key | Signs | Algorithm |
 |-----|-------|-----------|
 | Root keys | The intermediate key list, two of the three together | ECDSA P-384 with SHA-384 |
-| Intermediate key | The signing key list | ECDSA P-256 with SHA-256 |
-| Signing key | The registry files | ECDSA P-256 with SHA-256 |
-| Freshness key | The `x-hex-freshness` response header | ECDSA P-256 with SHA-256 |
+| Intermediate key | The signing key list | ECDSA P-384 with SHA-384 |
+| Signing key | The registry files | ECDSA P-384 with SHA-384 |
+| Freshness key | The `x-hex-freshness` response header | ECDSA P-384 with SHA-384 |
 
 Registry files also carry an RSA-PKCS1-SHA512 signature by a 2048-bit key, for
 clients that are configured with a single public key.
