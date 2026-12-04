@@ -62,7 +62,7 @@ Each key names its algorithm:
 | `KEY_ALGORITHM_ECDSA_P256_SHA256` | ECDSA | P-256 | ECDSA with SHA-256, the DER-encoded Ecdsa-Sig-Value |
 | `KEY_ALGORITHM_ECDSA_P384_SHA384` | ECDSA | P-384 | ECDSA with SHA-384, the DER-encoded Ecdsa-Sig-Value |
 
-A public key is a DER-encoded SubjectPublicKeyInfo. For the ECDSA algorithms it names the curve by its object identifier and holds the uncompressed point, so a key of an algorithm has a fixed length and starts with fixed bytes. A client doesn't accept a key in another encoding. Keys are compared by the bytes of `public_key`, so each key has one `public_key` and one `key_id`.
+A public key is a DER-encoded SubjectPublicKeyInfo. For the ECDSA algorithms it names the curve by its object identifier and holds the uncompressed point, so a key of an algorithm has a fixed length and starts with fixed bytes. A client doesn't accept a key in another encoding, in a key list or as a configured root key. Keys are compared by the bytes of `public_key`, so each key has one `public_key` and one `key_id`.
 
 Every algorithm belongs to a **family**, and the two algorithms above are in the ECDSA family. A later version of this specification can add algorithms of a stronger family, such as a post-quantum one. A repository then has keys of both families in one tier and signs with all of them. A client verifies with the keys of the strongest family that it implements, and requires a signature of that family once the tier has a key of it. A client skips the keys of an algorithm that it doesn't implement, so a client released before the new family keeps verifying with the ECDSA keys.
 
@@ -107,7 +107,7 @@ A repository serves the two lists as files, relative to the repository URL:
 | `keys/intermediate` | The newest intermediate key list, a `SignedKeys` message |
 | `keys/signing` | The newest signing key list, a `SignedKeys` message |
 
-The files are gzipped like registry files and need no authentication. Organization repositories of hex.pm use the files of the `hexpm` repository. A client fetches them from the URL of the `hexpm` repository, without the `repos/ORG` prefix and without credentials.
+The files are gzipped like registry files and need no authentication. A file is at most 65,536 bytes uncompressed, and a client rejects a larger one, see [File size](#file-size). Organization repositories of hex.pm use the files of the `hexpm` repository. A client fetches them from the URL of the `hexpm` repository, without the `repos/ORG` prefix and without credentials.
 
 A mirror or proxy must serve the key list files.
 
@@ -242,7 +242,7 @@ A client without stored state, such as a CI machine with an empty cache, starts 
 
 A client release sets `min_version` to the version of the newest intermediate key list at the time of the release. If the stored intermediate key list has a `version` below `min_version`, the stored lists are **outdated**: the client doesn't verify with them, and a key list update doesn't compare versions with them. The client keeps them until that update. The root keys that the outdated intermediate key list has as not usable stay untrusted and have to stay not usable in the new list, and the update compares the keys of the outdated lists with the new lists to find revoked keys. This occurs after a client upgrade.
 
-The **trusted root keys** are the strongest keys of the configured root keys, without the keys that the stored intermediate key list marks `KEY_REVOKED`. The family is the one of the configured root keys, so a list that revokes the root keys of the strongest family doesn't make the client verify with the root keys of another one. For an intermediate key list that the client checks, the keys that this list marks `KEY_REVOKED` are left out too, so a root key that a list revokes doesn't count as its signer. A client with fewer trusted root keys than its root threshold accepts no intermediate key list and needs a release with new root keys.
+The **trusted root keys** are the strongest keys of the configured root keys, without the keys that the stored intermediate key list has with a status that isn't usable. An outdated list counts for this too. The family is the one of the configured root keys, so a list that revokes the root keys of the strongest family doesn't make the client verify with the root keys of another one. For an intermediate key list that the client checks, the keys that this list has with a status that isn't usable are left out too, so a root key that a list revokes doesn't count as its signer. A client with fewer trusted root keys than its root threshold accepts no intermediate key list and needs a release with new root keys.
 
 ### Verifying a registry file
 
@@ -275,9 +275,10 @@ lists_need_update():
         or there is no stored signing key list
         or the last key list update is more than 24 hours ago
         or a stored list is expired
+        or the stored lists are outdated
 
 signed_by_signing_key(resource, signed):
-    list = stored signing key list
+    list = stored signing key list, or none if it is outdated
     if there is no list or list is expired:
         return false
     return signed is signed by the usable keys in list.signing_keys
@@ -361,7 +362,7 @@ The signatures of the intermediate key list are checked before its version, so a
 
 A stored signing key list that isn't signed by a usable intermediate key doesn't count for the rollback check. This is the case after a root key revokes the intermediate key that signed it. The `min_signing_keys_version` of the intermediate key list, which is 0 when absent, then keeps the client from accepting an older signing key list that another intermediate key signed.
 
-A root key entry in another encoding wouldn't match the configured root key that its status is for, so the list is rejected. An entry with an absent or unknown algorithm is skipped.
+A root key entry in another encoding wouldn't match the configured root key that its status is for, so the list is rejected. The client doesn't check the encoding of an entry with an absent or unknown algorithm. The status of such an entry still applies to a configured root key with the same `public_key`.
 
 ### Freshness check
 
@@ -389,7 +390,7 @@ check_freshness(response, payload_hash):
         of the cached entry
 
 valid_entries(entries, payload_hash):
-    list = stored signing key list
+    list = stored signing key list, or none if it is outdated
     if there is no list or list is expired:
         return none
     return the entries that are valid for payload_hash and one of
@@ -422,7 +423,7 @@ The signing key list is signed, so only the repository can turn the check off by
 | `cache_expired` | The client can't fetch a registry file, and the freshness expiry of its cached entry is lower than or equal to the client's current time. | The command fails. |
 | `root_keys_retiring` | No configured root key is `KEY_ACTIVE` in the stored intermediate key list. | Warning. The command continues, and the client verifies with its trusted root keys as before. The message names `retires_at` and tells the user to install a newer release of the client. |
 
-The stored lists are usable if both are stored, neither is expired, the root threshold of the trusted root keys signed the intermediate key list, one of its usable intermediate keys signed the signing key list, and the signing key list's `version` isn't below `min_signing_keys_version`. A client checks that each time it uses them, because its root keys and its root threshold can have changed since it stored them.
+The stored lists are usable if both are stored, they aren't outdated, neither is expired, the root threshold of the trusted root keys signed the intermediate key list, one of its usable intermediate keys signed the signing key list, and the signing key list's `version` isn't below `min_signing_keys_version`. A client checks that each time it uses them, because its root keys and its root threshold can have changed since it stored them.
 
 The six key list errors have one of two results. If the stored lists are usable, the client prints the error as a warning and continues with them. Otherwise the command fails, because the client has no list to verify a file with.
 
