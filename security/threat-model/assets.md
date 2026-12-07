@@ -126,13 +126,13 @@ SBOM and provenance information.
 
 ### Infrastructure Credentials
 
-Service accounts and deployment keys.
+Service accounts, and the secrets of the application.
 
 | Attribute | Description |
 |-----------|-------------|
-| Location | Secrets management |
+| Location | Cloud access is a short-lived identity of the workload or of the CI run. The secrets of the application are in secrets management |
 | Impact if compromised | Full system compromise |
-| Protection | Rotation, least privilege, monitoring |
+| Protection | No long-lived cloud access keys, rotation, least privilege, monitoring |
 
 ## Asset Classification Matrix
 

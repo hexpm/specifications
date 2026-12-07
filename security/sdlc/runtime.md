@@ -28,7 +28,7 @@ environment.
 | Secret | Storage | Access |
 |--------|---------|--------|
 | GCP service account (application repos) | None in repo secrets | OIDC workload identity |
-| GCP service account (infrastructure repo) | GitHub secrets (long-lived JSON key) | Direct credential, scoped per environment |
+| GCP service account (infrastructure repo) | None in repo secrets | OIDC workload identity, scoped per environment |
 | Database credentials | Runtime secrets | Production only |
 
 ### Production
@@ -37,20 +37,25 @@ environment.
 |--------|----------------|
 | Secrets storage | Encrypted with GCP KMS, stored in infrastructure config |
 | Application repo CI access | OIDC workload identity federation (no long-lived keys) |
-| Infrastructure repo CI access | Long-lived service account key in GitHub Actions secrets, scoped per environment |
+| Infrastructure repo CI access | OIDC workload identity federation (no long-lived keys), scoped per environment |
+| Cloud access of the servers | Short-lived identity of the workload: a Google service account, and AWS web identity for the package storage. The servers hold no long-lived cloud access keys |
+| Registry signing keys | Cloud KMS. Only the registry worker can sign, and the web servers can't. See [Signing](../supply-chain/signing.md#key-management) |
 | Environment isolation | Separate credentials for staging and production |
+
+### Hardening of the Servers
+
+| Aspect | Implementation |
+|--------|----------------|
+| File system | The application runs with a read-only root file system |
+| Outbound connections | Limited to the destinations that the application needs, and logged |
+| Web and worker separation | The web servers answer requests. The workers build and sign the registry, and only they can use the signing key |
+| Request bodies | A request body or a release's metadata in the Erlang term format is refused if it holds a struct |
 
 ## Service Ownership
 
 ### Response Team
 
-Incident response roles:
-
-| Role | Responsibility |
-|------|----------------|
-| Security lead | Triage and coordination |
-| Development | Fix implementation |
-| Operations | Deployment and monitoring |
+The operators of the infrastructure respond to an incident. They have no fixed roles, see [Incident Response](../operations/incident-response.md#working-together).
 
 ## Monitoring
 
@@ -74,6 +79,19 @@ Incident response roles:
 |----------|---------|
 | Telemetry | Performance and usage metrics |
 | Logging | Audit trail and debugging |
+
+### Security Logs
+
+These logs answer what code on a server did, also when the application reports no error.
+
+| Log | Records |
+|-----|---------|
+| Process log | The programs that start in the application's containers |
+| Connection log | The outbound connections of the application, and the network flows of the cluster |
+| Database audit log | Database sessions, and reads of the account tables. Kept for 90 days |
+| Storage logs | Reads of the private buckets, and the access log of the package storage |
+| Request log | The client address and the body headers of every request |
+| Firewall log | The firewall rule that decided each request |
 
 ## Related Documentation
 

@@ -96,7 +96,7 @@ Application repositories (`hexpm/hexpm`, `hexpm/hex`, `hexpm/preview`, `hexpm/di
 | Container Registry | Short-lived OAuth2 access token from OIDC |
 | Image build / push | No long-lived service account keys in repo secrets |
 
-The infrastructure repository (`hexpm/hexpm-ops`) authenticates to GCP using a long-lived service account key stored as a GitHub Actions secret, scoped per environment.
+The infrastructure repository (`hexpm/hexpm-ops`) authenticates to GCP using Workload Identity Federation too, scoped per environment.
 
 ## Related Documentation
 

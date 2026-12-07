@@ -234,12 +234,17 @@ See [Operations - Access Control](../operations/access-control.md).
 |---------|--------|-------------|
 | Service isolation | Implemented | Services separated where possible |
 | TLS everywhere | Implemented | All external communication encrypted |
+| Outbound connection limits | Implemented | The application servers connect only to the destinations that they need, and the connections are logged |
+| Read-only file system | Implemented | The application runs with a read-only root file system |
+| No long-lived cloud keys | Implemented | The servers and the CI runs access the cloud providers with short-lived identities |
+| Safe decoding of request bodies | Implemented | A request body in the Erlang term format is refused if it holds a struct |
 
 ### Monitoring
 
 | Control | Status | Description |
 |---------|--------|-------------|
 | Security event monitoring | Implemented | Security-relevant events are monitored |
+| Security logs | Implemented | Started programs, outbound connections, database sessions, reads of account tables and reads of private storage are logged. See [Secure Runtime](../sdlc/runtime.md#security-logs) |
 | CSP violation reporting | Implemented | CSP violations reported to Sentry |
 | Event transparency logs | Planned | Published activity records enabling anomaly detection |
 | Security infrastructure reviews | Planned | Periodic assessments of repository systems |
