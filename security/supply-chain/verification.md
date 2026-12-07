@@ -89,6 +89,12 @@ flowchart TD
 | hex_core | `hex_repo` | Shared by Mix and Rebar3 |
 | hexpm-rust | `hexpm::repo` | Uses `ring` crate for crypto |
 
+### Conformance Cases
+
+[Changeling](https://github.com/hexpm/changeling) is a server of test registries for Hex clients. Each registry has a known defect, such as an expired key list, a signature by a revoked key or a freshness header for another payload. Each case names the result that a client must get, with the error names of [Registry signing keys](../../registry-signing-keys.md#errors-and-warnings).
+
+A client implementation runs the cases against its own verification. hex_core runs them in CI.
+
 ## Error Handling
 
 ### Signature Failure

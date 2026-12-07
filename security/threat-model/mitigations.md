@@ -133,6 +133,7 @@ Addresses: [T3](threats.md#t3-package-tampering)
 | Freshness header | Implemented | The CDN signs each registry response for 24 hours, so a mirror can't serve an old file for longer |
 | Root key distribution | Implemented | The root public keys are bundled with clients |
 | Legacy RSA-PKCS1-SHA512 signature | Implemented | Registry files also carry it, for clients without root key verification |
+| Conformance cases | Implemented | [Changeling](https://github.com/hexpm/changeling) serves registries with known defects and names the result that a client must get. hex_core runs the cases in CI. See [Verification](../supply-chain/verification.md#conformance-cases) |
 | Client signature verification | Implemented | Clients verify before trusting metadata. See [Client Flows](client-flows.md#verification-summary) |
 
 ### Checksums
