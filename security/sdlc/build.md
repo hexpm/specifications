@@ -26,7 +26,7 @@ This document describes secure build practices for Hex registry infrastructure.
 |----------|----------------|
 | Checksums | SHA-256 in signed registry |
 | Immutability | Cannot modify after grace period |
-| Registry signing | RSA-PKCS1-SHA512 signatures |
+| Registry signing | ECDSA signatures by a key in Cloud KMS, under offline root keys |
 
 ## Dependencies
 

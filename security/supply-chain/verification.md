@@ -10,20 +10,24 @@ See [Client Flows](../threat-model/client-flows.md#verification-summary) for the
 
 ## Registry Verification
 
-All clients perform these steps:
+[Registry signing keys](../../registry-signing-keys.md#client-verification) specifies these steps, with the name of each error.
 
 ### Verification Steps
 
 | Step | Action | Failure Behavior |
 |------|--------|------------------|
-| 1. Decompress | Decompress gzip-compressed registry file | Error |
-| 2. Decode | Parse outer `Signed` protobuf | Error |
-| 3. Verify signature | RSA-PKCS1-SHA512 against hex.pm public key | **ABORT** |
-| 4. Verify repository | Check `repository` field matches expected | **ABORT** |
-| 5. Parse payload | Parse inner protobuf (Names, Versions, Package) | Error |
+| 1. Update key lists | At most 24 hours apart, fetch `/keys/intermediate` and `/keys/signing`. Verify the first with the root keys and the second with an intermediate key. Reject an expired list and a list with a lower version than the stored one | Warning if the stored lists are still usable, otherwise **ABORT** |
+| 2. Decompress | Decompress gzip-compressed registry file | **ABORT** |
+| 3. Decode | Parse outer `Signed` protobuf | **ABORT** |
+| 4. Verify signature | A signature of the payload by a usable signing key of the signing key list | **ABORT** |
+| 5. Verify repository | Check `repository` field matches expected | **ABORT** |
+| 6. Verify freshness | A valid entry of the `x-hex-freshness` header for the payload, by a usable freshness key, that isn't expired | **ABORT** |
+| 7. Parse payload | Parse inner protobuf (Names, Versions, Package, Policy) | Error |
 
 > [!IMPORTANT]
-> Steps 3 and 4 are security-critical. Failure at these steps indicates possible tampering or cross-repository attacks.
+> Steps 1, 4, 5 and 6 are security-critical. A failure at these steps indicates possible tampering, a replayed file or a cross-repository attack.
+
+A client that isn't configured with root keys verifies the RSA-PKCS1-SHA512 signature of the payload with the single public key, in the place of steps 1, 4 and 6. See [Client Implementations](#client-implementations).
 
 ### Signature Verification Detail
 
@@ -31,12 +35,16 @@ All clients perform these steps:
 flowchart TD
     A[Fetch registry file] --> B[Decompress gzip]
     B --> C[Parse Signed protobuf]
-    C --> D{Verify RSA-PKCS1-SHA512<br/>signature}
-    D -->|Valid| E[Parse inner payload]
-    D -->|Invalid| F[ABORT - tampering detected]
+    C --> D{Signature by a usable<br/>signing key?}
+    D -->|Yes| E[Parse inner payload]
+    D -->|No| K[Update key lists once<br/>and check again]
+    K -->|Valid| E
+    K -->|Invalid| F[ABORT - tampering detected]
     E --> G{Repository field<br/>matches?}
-    G -->|Yes| H[Trust data]
     G -->|No| I[ABORT - cross-repo attack]
+    G -->|Yes| J{Freshness header<br/>valid and not expired?}
+    J -->|Yes| H[Trust data]
+    J -->|No| L[ABORT - replayed or stale file]
 ```
 
 ## Tarball Verification
@@ -68,11 +76,11 @@ flowchart TD
 
 ## Client Implementations
 
-| Client | Library | Language |
-|--------|---------|----------|
-| Mix (Elixir) | hex_core | Erlang |
-| Rebar3 (Erlang) | hex_core | Erlang |
-| Gleam | hexpm-rust | Rust |
+| Client | Library | Language | Registry verification |
+|--------|---------|----------|-----------------------|
+| Mix (Elixir) | hex_core | Erlang | Root keys, from Hex 2.8.0 |
+| Rebar3 (Erlang) | hex_core | Erlang | Single RSA public key, until a release with hex_core 0.22.0 or later |
+| Gleam | hexpm-rust | Rust | Single RSA public key, until a release with root key verification |
 
 ### Verification Code Locations
 
@@ -104,8 +112,8 @@ flowchart TD
 | Response | Action |
 |----------|--------|
 | Retry | Attempt retry with backoff |
-| Cache | May fall back to cached data (with warning) |
-| Reason | Cached data was verified when fetched |
+| Cache | May fall back to cached data (with warning), until the freshness expiry of the cached entry |
+| Reason | Cached data was verified when fetched. After the freshness expiry the repository no longer states that it is current |
 
 ## Mirror Security
 
@@ -121,7 +129,7 @@ flowchart TD
 > [!CAUTION]
 > When using untrusted mirrors:
 > - **NEVER** send credentials (API keys, tokens)
-> - **ALWAYS** verify signatures (signatures are from hex.pm, not mirror)
+> - **ALWAYS** verify signatures and the freshness header (both are from hex.pm, not from the mirror)
 > - Private packages MUST use trusted endpoints only
 
 ```mermaid
@@ -131,27 +139,38 @@ flowchart TD
     B -->|Untrusted| D[NO credentials]
     C --> E[Fetch data]
     D --> E
-    E --> F[Verify signature<br/>against hex.pm key]
+    E --> F[Verify signature and freshness<br/>against the hex.pm keys]
     F -->|Valid| G[Use data]
     F -->|Invalid| H[Reject]
 ```
 
-## Public Key
+## Public Keys
 
-### Current Key
+### Root Keys
+
+| Attribute | Value |
+|-----------|-------|
+| Algorithm | ECDSA P-384 with SHA-384 |
+| Number | 3, of which 2 have to sign the intermediate key list |
+| Usage | Signatures of the intermediate key list |
+| Distribution | Hardcoded in clients |
+| Availability | https://hex.pm/docs/public-keys |
+
+Clients fetch the intermediate, signing and freshness public keys in the key lists. See [Signing](./signing.md#keys).
+
+### Legacy Key
 
 | Attribute | Value |
 |-----------|-------|
 | Algorithm | RSA |
 | Key size | 2048 bits |
-| Usage | RSA-PKCS1-SHA512 signatures |
-| Distribution | Hardcoded in clients |
-| Availability | https://hex.pm/docs/public_keys |
+| Usage | RSA-PKCS1-SHA512 signatures, for clients without root key verification |
+| Distribution | Hardcoded in those clients |
 
 ### Key Pinning
 
 > [!TIP]
-> For high-security environments, verify the public key out-of-band before first use. Compare the key in your client library against the key published at hex.pm.
+> For high-security environments, verify the root public keys out-of-band before first use. Compare the keys in your client library against the keys published at hex.pm.
 
 ## Future: Attestation Verification
 

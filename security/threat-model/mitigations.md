@@ -125,8 +125,14 @@ Addresses: [T3](threats.md#t3-package-tampering)
 
 | Control | Status | Description |
 |---------|--------|-------------|
-| RSA-PKCS1-SHA512 signatures | Implemented | All registry files are signed |
-| Public key distribution | Implemented | Public key bundled with clients |
+| Registry signatures | Implemented | A signing key signs all registry files, with ECDSA P-384 and SHA-384. See [Signing](../supply-chain/signing.md) |
+| Key tiers | Implemented | Offline root keys sign the list of intermediate keys, and an intermediate key signs the list of signing keys. A signing key or an intermediate key is replaced or revoked without a client release |
+| Root threshold | Implemented | Two of the three root keys have to sign the intermediate key list |
+| Keys without export | Implemented | The intermediate key and the signing key are in Cloud KMS. The root keys are on YubiKeys |
+| Rollback protection | Implemented | Clients store the key lists and reject a list with a lower version |
+| Freshness header | Implemented | The CDN signs each registry response for 24 hours, so a mirror can't serve an old file for longer |
+| Root key distribution | Implemented | The root public keys are bundled with clients |
+| Legacy RSA-PKCS1-SHA512 signature | Implemented | Registry files also carry it, for clients without root key verification |
 | Client signature verification | Implemented | Clients verify before trusting metadata. See [Client Flows](client-flows.md#verification-summary) |
 
 ### Checksums
@@ -344,7 +350,7 @@ Addresses: [T9](threats.md#t9-unmaintainedabandoned-packages)
 |--------|---------------------|--------|-------|
 | T1: Malicious publication | 2FA, token scoping, staged publishing, audit logs | Implemented | 2FA optional for login. Staged publishing is off by default for existing packages |
 | T2: Typosquatting | Levenshtein check, community reports | Partial | Detection is alert-only |
-| T3: Package tampering | Signatures, checksums | Implemented | Strong coverage |
+| T3: Package tampering | Signatures under root keys, freshness header, checksums | Implemented | Root key verification in Hex (Elixir/Mix). Rebar3 and Gleam verify the legacy RSA signature until their next releases |
 | T4: Account takeover | 2FA, OAuth, leaked password check, secret scanning, rate limiting | Implemented | 2FA optional for login |
 | T5: Documentation attacks | Origin separation, CSP, sandboxing | Implemented | Strong coverage |
 | T6: Registry compromise | Access control, monitoring | Implemented | Strong coverage |
