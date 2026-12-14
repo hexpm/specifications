@@ -44,6 +44,6 @@ as each other.
 
 Tools can derive [source links](package_metadata.md#source-links) from a
 local checkout. Building the same files from a source archive can omit
-`source_paths` or change the revision or project subdirectory inferred for
-`source_url_pattern`. Even with a fixed revision, omitting directory
-mappings changes `metadata.config` and both checksums.
+`source_paths` or change the inferred `source_ref` or `source_directory`.
+Even with a fixed revision, omitting directory mappings changes
+`metadata.config` and both checksums.
