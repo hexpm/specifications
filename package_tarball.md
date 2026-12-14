@@ -33,12 +33,6 @@ the same files, metadata and tool versions give the same bytes. None of it
 is required, and different tools aren't expected to produce the same bytes
 as each other.
 
-Tools can derive [source links](package_metadata.md#source-links) from a
-local checkout. Building the same files from a source archive can omit
-`source_paths` or change the revision in `source_url_pattern`. Even with a
-fixed revision, omitting directory mappings changes `metadata.config` and
-both checksums.
-
   * Write the entries of contents.tar.gz sorted by name, and the outer tarball's files in the order VERSION, CHECKSUM, metadata.config, contents.tar.gz.
   * Write file names in Unicode Normalization Form C (NFC).
   * Set the modification, access and change times of every entry to 2000-01-01T00:00:00Z, and the user and group IDs to 0.
@@ -47,3 +41,9 @@ both checksums.
   * Write the keys of metadata.config, and the file names in its `files` field, in sorted order.
   * Remove duplicate `source_paths` entries and sort the remaining entries lexicographically by their four UTF-8 byte strings in field order.
   * Record the names and versions of the tools in the `build_env` field of the [package metadata](package_metadata.md).
+
+Tools can derive [source links](package_metadata.md#source-links) from a
+local checkout. Building the same files from a source archive can omit
+`source_paths` or change the revision or project subdirectory inferred for
+`source_url_pattern`. Even with a fixed revision, omitting directory
+mappings changes `metadata.config` and both checksums.

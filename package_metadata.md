@@ -156,6 +156,18 @@ Each entry is a list of four UTF-8 binaries in this order.
      the project subdirectory when the destination is inside it.
   4. `file` or `directory`.
 
+Hex.pm selects one file per tab from the package root. It matches
+`README`, `CHANGELOG`, `LICENSE`, `SECURITY`, `THREAT_MODEL`, `SUPPORT` and
+`ACKNOWLEDGMENTS` without regard to case. The Threat Model tab also accepts
+`THREAT-MODEL` and `THREATMODEL`. The Acknowledgments tab also accepts
+`ACKNOWLEDGEMENTS`.
+
+Hex.pm prefers `.md`, then `.markdown`, then `.txt`, then no extension,
+ignoring case. For ties it takes the first full filename in UTF-8 byte
+order. Hex.pm rejects the release if an entry names a document it didn't
+select. For example, when both `README.md` and `README.markdown` are in
+`files`, use `README.md` in `source_paths`.
+
 Match the document and target case-sensitively. For a match, use the
 destination from the repository root with the pattern's repository and
 revision. Don't prepend the project subdirectory again.
