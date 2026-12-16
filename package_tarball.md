@@ -28,7 +28,10 @@ The package tarball contains the following files:
 
 ## Reproducible tarballs
 
-The following is recommended for tools that create package tarballs, so that creating a tarball from the same files with the same tool versions gives the same bytes. None of it is required, and different tools aren't expected to produce the same bytes as each other.
+The following is recommended for tools that create package tarballs, so that
+the same files, metadata and tool versions give the same bytes. None of it
+is required, and different tools aren't expected to produce the same bytes
+as each other.
 
   * Write the entries of contents.tar.gz sorted by name, and the outer tarball's files in the order VERSION, CHECKSUM, metadata.config, contents.tar.gz.
   * Write file names in Unicode Normalization Form C (NFC).
@@ -36,4 +39,11 @@ The following is recommended for tools that create package tarballs, so that cre
   * Write regular files with mode 0644, or 0755 when the file is executable, directories with mode 0755 and symbolic links with mode 0777. Only write directory entries for empty directories.
   * Write the gzip header of contents.tar.gz without a file name and with MTIME and OS set to 0.
   * Write the keys of metadata.config, and the file names in its `files` field, in sorted order.
+  * Remove duplicate `source_paths` entries and sort the remaining entries lexicographically by their four UTF-8 byte strings in field order.
   * Record the names and versions of the tools in the `build_env` field of the [package metadata](package_metadata.md).
+
+Tools can derive [source links](package_metadata.md#source-links) from a
+local checkout. Building the same files from a source archive can omit
+`source_paths` or change the inferred `source_ref` or `source_directory`.
+Even with a fixed revision, omitting directory mappings changes
+`metadata.config` and both checksums.
