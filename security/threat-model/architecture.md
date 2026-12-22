@@ -293,7 +293,7 @@ C4Context
 
 | Path | Protocol | Format | Authentication | Integrity |
 |------|----------|--------|----------------|-----------|
-| Client → Registry files | HTTPS | Protobuf + gzip | None (public) or API key (private) or OAuth2 (private) | RSA-PKCS1-SHA512 signatures |
+| Client → Registry files | HTTPS | Protobuf + gzip | None (public) or API key (private) or OAuth2 (private) | Signatures under root keys, signed freshness header |
 | Client → Tarballs | HTTPS | tar | None (public) or API key (private) or OAuth2 (private) | Checksums |
 | Client → API | HTTPS | JSON | API key or OAuth access token (Bearer). OAuth access tokens come from the device code, client credentials, or JWT Bearer grant | TLS |
 | CI job → API (token exchange) | HTTPS | Form + JSON | GitHub Actions OIDC token as the JWT Bearer Grant assertion | TLS |
@@ -344,7 +344,7 @@ sequenceDiagram
     CDN->>S3: Cache miss (if needed)
     S3-->>CDN: Registry files
     CDN-->>Client: Signed registry
-    Client->>Client: Verify RSA-PKCS1-SHA512 signature
+    Client->>Client: Verify signature and freshness header
     Client->>CDN: Fetch package tarball
     CDN->>S3: Cache miss (if needed)
     S3-->>CDN: Tarball

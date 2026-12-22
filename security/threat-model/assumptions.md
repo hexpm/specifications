@@ -32,7 +32,7 @@ For controls that address threats under these assumptions, see [Mitigations](mit
 | Cloud providers (Google Cloud, AWS, Fastly) operate securely | Infrastructure compromise outside our control |
 | GitHub issues OIDC tokens only to the workflow runs that the claims describe | A compromised GitHub OIDC issuer can publish every package that has a workload identity |
 | TLS provides confidentiality and integrity in transit | No additional transport encryption |
-| Cryptographic primitives (RSA, SHA-256, SHA-512) are secure | RSA-PKCS1-SHA512 signatures and SHA-256 checksums depend on this |
+| Cryptographic primitives (ECDSA on P-384, RSA, SHA-256, SHA-384, SHA-512) are secure | The registry signatures and the SHA-256 checksums depend on this |
 
 ### About Clients
 

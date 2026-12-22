@@ -117,12 +117,13 @@ sequenceDiagram
             S3-->>CDN: Signed protobuf (gzip)
             CDN-->>HexCore: 200 OK + ETag
 
-            Note over HexCore: Verify RSA-PKCS1-SHA512 signature
+            Note over HexCore: Verify with the stored key lists
             HexCore->>HexCore: gunzip → decode Signed protobuf
-            HexCore->>HexCore: verify(payload, signature, public_key)
+            HexCore->>HexCore: verify a signature by a signing key
+            HexCore->>HexCore: verify the x-hex-freshness header
 
             alt Signature Invalid
-                HexCore-->>Hex: {error, bad_signature}
+                HexCore-->>Hex: {error, untrusted_signature}
                 Hex-->>Mix: Abort with security error
             end
 
@@ -446,7 +447,7 @@ sequenceDiagram
     Worker->>Worker: Rebuild /names protobuf
     Worker->>Worker: Rebuild /versions protobuf
     Worker->>Worker: Rebuild /packages/{name} protobuf
-    Worker->>Worker: Sign all with RSA-PKCS1-SHA512
+    Worker->>Worker: Sign all with the signing key in Cloud KMS<br/>and with the legacy RSA key
     Worker->>Worker: Gzip compress
     Worker->>S3: Upload registry files
 
@@ -557,7 +558,7 @@ sequenceDiagram
     alt Public Package
         Client->>Mirror: GET /packages/{name}<br/>(NO Authorization header)
         Mirror-->>Client: Package metadata
-        Client->>Client: Verify signature with hex.pm public key
+        Client->>Client: Verify signature with the hex.pm keys
     else Private Package
         Note over Client: Private packages MUST use trusted endpoint
         Client->>Hexpm: GET /repos/{org}/packages/{name}<br/>Authorization: {api_key}
@@ -779,11 +780,17 @@ All clients perform these verification steps:
 
 ### Registry Verification
 
-1. **Decompress** - gunzip the response
-2. **Decode** - Parse `Signed` protobuf wrapper
-3. **Verify Signature** - RSA-PKCS1-SHA512 of payload using hex.pm public key
-4. **Verify Repository** - Ensure `repository` field matches expected repo name
-5. **Parse Payload** - Decode inner protobuf (Names, Versions, or Package)
+A client with root key verification follows [Registry signing keys](../../registry-signing-keys.md#client-verification):
+
+1. **Update Key Lists** - At most 24 hours apart, fetch `/keys/intermediate` and `/keys/signing`. Verify the first with the root keys and the second with an intermediate key. Reject a list with a lower version than the stored one
+2. **Decompress** - gunzip the response
+3. **Decode** - Parse `Signed` protobuf wrapper
+4. **Verify Signature** - A signature of the payload by a usable signing key
+5. **Verify Repository** - Ensure `repository` field matches expected repo name
+6. **Verify Freshness** - A valid `x-hex-freshness` header for the payload that isn't expired
+7. **Parse Payload** - Decode inner protobuf (Names, Versions, Package, or Policy)
+
+Hex 2.8.0 and hex_core 0.22.0 verify this way. Rebar3 and Gleam verify the RSA-PKCS1-SHA512 signature of the payload with the single hex.pm public key, in the place of steps 1, 4 and 6, until they have releases with root key verification.
 
 ### Tarball Verification
 
@@ -792,9 +799,11 @@ All clients perform these verification steps:
 3. **Extract** - Unpack tar to get VERSION, metadata.config, contents.tar.gz, CHECKSUM
 4. **Inner Checksum** - Verify CHECKSUM file matches `SHA256(VERSION + metadata.config + contents.tar.gz)`
 
-### Public Key
+### Public Keys
 
-The hex.pm public key is:
+The hex.pm root public keys are:
 - Distributed with client libraries (hardcoded)
-- Available at `https://hex.pm/docs/public_keys`
-- 2048-bit RSA key used for RSA-PKCS1-SHA512 signatures
+- Available at `https://hex.pm/docs/public-keys`
+- Three ECDSA P-384 keys, of which two sign the intermediate key list
+
+The legacy 2048-bit RSA public key is on the same page.

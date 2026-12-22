@@ -24,17 +24,21 @@ Signed protobuf files containing package versions, dependencies, and checksums.
 |-----------|-------------|
 | Location | S3 storage (protobuf files), served via CDN |
 | Impact if compromised | Dependency confusion, version manipulation |
-| Protection | RSA-PKCS1-SHA512 signatures, repository field verification |
+| Protection | Signatures by a signing key under the root keys, a signed freshness header, repository field verification. See [Signing](../supply-chain/signing.md) |
 
-### Registry Signing Key
+### Registry Signing Keys
 
-Private RSA key used to sign all registry files.
+The private keys that sign the registry files and the key lists. Each tier signs the tier below it, see [Signing](../supply-chain/signing.md).
 
-| Attribute | Description |
-|-----------|-------------|
-| Location | Secrets management |
-| Impact if compromised | Attacker could sign malicious registry, bypassing all client verification |
-| Protection | Access control, rotation procedures |
+| Key | Location | Impact if compromised | Protection |
+|-----|----------|-----------------------|------------|
+| Root keys | One YubiKey each, offline | Two root keys together can sign an intermediate key list, and with it a registry that every client accepts. One root key can't | A threshold of two of three keys. A client release replaces them |
+| Intermediate key | Cloud KMS HSM, in a Google Cloud project of its own | Attacker could sign a signing key list, and with it a malicious registry | No export. The root keys revoke it without a client release |
+| Signing key | Cloud KMS. Only the registry worker can sign with it | Attacker could sign a malicious registry while the key is in the signing key list | No export, and each use of the key is logged. The intermediate key revokes it without a client release |
+| Freshness key | Secret store of the CDN service | Attacker could make an old registry file pass as current. The content of a file can't change | The intermediate key revokes it without a client release |
+| Legacy RSA key | Secrets management of the registry worker | Attacker could sign a malicious registry for clients that verify with the single public key | Access control. Clients with root keys don't read its signature |
+
+The legacy RSA key signs the registry files for clients without root key verification. It is removed after Rebar3 and Gleam have releases that verify with the root keys.
 
 ### Maintainer Accounts
 
@@ -122,13 +126,13 @@ SBOM and provenance information.
 
 ### Infrastructure Credentials
 
-Service accounts and deployment keys.
+Service accounts, and the secrets of the application.
 
 | Attribute | Description |
 |-----------|-------------|
-| Location | Secrets management |
+| Location | Cloud access is a short-lived identity of the workload or of the CI run. The secrets of the application are in secrets management |
 | Impact if compromised | Full system compromise |
-| Protection | Rotation, least privilege, monitoring |
+| Protection | No long-lived cloud access keys, rotation, least privilege, monitoring |
 
 ## Asset Classification Matrix
 
@@ -141,7 +145,7 @@ Impact ratings use [CVSS v4.0](https://www.first.org/cvss/v4.0/specification-doc
 |-------|-----------------|-----------|--------------|
 | Package Artifacts | None | High | High |
 | Registry Metadata | None | High | High |
-| Registry Signing Key | High | High | High |
+| Registry Signing Keys | High | High | High |
 | Maintainer Accounts | High | High | Low |
 | API Tokens | High | High | Low |
 | Workload Identity Configuration | Low | High | Low |

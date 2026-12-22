@@ -38,7 +38,9 @@ Access is logged via GCP Cloud Logging and GKE audit logs.
 ### Cloud Provider Access
 
 - Application repository CI/CD uses OIDC workload identity federation (no long-lived service account keys)
-- Infrastructure repository CI/CD uses a long-lived GCP service account key stored as a GitHub Actions secret, scoped per environment
+- Infrastructure repository CI/CD uses OIDC workload identity federation, scoped per environment (no long-lived service account keys)
+- The servers access the cloud providers with the short-lived identity of their workload. They hold no long-lived cloud access keys
+- Only the registry worker can sign with the registry signing key in Cloud KMS. The web servers can't
 - Kubernetes access controlled via RBAC
 - Infrastructure changes applied via CI pipeline
 
@@ -53,3 +55,4 @@ Access is logged via GCP Cloud Logging and GKE audit logs.
 
 - GKE and infrastructure events logged to GCP Cloud Logging
 - Application-level audit log for security-relevant actions (publish, ownership changes, etc.)
+- Started programs, outbound connections, database sessions and reads of account tables are logged, see [Secure Runtime](../sdlc/runtime.md#security-logs)

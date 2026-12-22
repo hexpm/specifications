@@ -9,7 +9,7 @@ The document has these parts:
 - [Keys](#keys) describes the tiers of keys.
 - [Format](#format) defines the messages, the signed bytes, the key list files and the freshness header.
 - [Repository rules](#repository-rules) say what a repository does when it signs and publishes.
-- [Client verification](#client-verification) says what a client does with a file.
+- [Client verification](#client-verification) says what a client does with a file. [Changeling](https://github.com/hexpm/changeling) has test registries and the expected results for an implementation of it.
 - [Limits](#limits) says what the scheme doesn't protect.
 - [Replacing keys](#replacing-keys) gives the order of steps for each tier.
 - [Hex.pm](#hexpm) gives the keys and periods of hex.pm.

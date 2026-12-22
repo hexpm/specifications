@@ -125,8 +125,15 @@ Addresses: [T3](threats.md#t3-package-tampering)
 
 | Control | Status | Description |
 |---------|--------|-------------|
-| RSA-PKCS1-SHA512 signatures | Implemented | All registry files are signed |
-| Public key distribution | Implemented | Public key bundled with clients |
+| Registry signatures | Implemented | A signing key signs all registry files, with ECDSA P-384 and SHA-384. See [Signing](../supply-chain/signing.md) |
+| Key tiers | Implemented | Offline root keys sign the list of intermediate keys, and an intermediate key signs the list of signing keys. A signing key or an intermediate key is replaced or revoked without a client release |
+| Root threshold | Implemented | Two of the three root keys have to sign the intermediate key list |
+| Keys without export | Implemented | The intermediate key and the signing key are in Cloud KMS. The root keys are on YubiKeys |
+| Rollback protection | Implemented | Clients store the key lists and reject a list with a lower version |
+| Freshness header | Implemented | The CDN signs each registry response for 24 hours, so a mirror can't serve an old file for longer |
+| Root key distribution | Implemented | The root public keys are bundled with clients |
+| Legacy RSA-PKCS1-SHA512 signature | Implemented | Registry files also carry it, for clients without root key verification |
+| Conformance cases | Implemented | [Changeling](https://github.com/hexpm/changeling) serves registries with known defects and names the result that a client must get. hex_core runs the cases in CI. See [Verification](../supply-chain/verification.md#conformance-cases) |
 | Client signature verification | Implemented | Clients verify before trusting metadata. See [Client Flows](client-flows.md#verification-summary) |
 
 ### Checksums
@@ -227,12 +234,17 @@ See [Operations - Access Control](../operations/access-control.md).
 |---------|--------|-------------|
 | Service isolation | Implemented | Services separated where possible |
 | TLS everywhere | Implemented | All external communication encrypted |
+| Outbound connection limits | Implemented | The application servers connect only to the destinations that they need, and the connections are logged |
+| Read-only file system | Implemented | The application runs with a read-only root file system |
+| No long-lived cloud keys | Implemented | The servers and the CI runs access the cloud providers with short-lived identities |
+| Safe decoding of request bodies | Implemented | A request body in the Erlang term format is refused if it holds a struct |
 
 ### Monitoring
 
 | Control | Status | Description |
 |---------|--------|-------------|
 | Security event monitoring | Implemented | Security-relevant events are monitored |
+| Security logs | Implemented | Started programs, outbound connections, database sessions, reads of account tables and reads of private storage are logged. See [Secure Runtime](../sdlc/runtime.md#security-logs) |
 | CSP violation reporting | Implemented | CSP violations reported to Sentry |
 | Event transparency logs | Planned | Published activity records enabling anomaly detection |
 | Security infrastructure reviews | Planned | Periodic assessments of repository systems |
@@ -344,7 +356,7 @@ Addresses: [T9](threats.md#t9-unmaintainedabandoned-packages)
 |--------|---------------------|--------|-------|
 | T1: Malicious publication | 2FA, token scoping, staged publishing, audit logs | Implemented | 2FA optional for login. Staged publishing is off by default for existing packages |
 | T2: Typosquatting | Levenshtein check, community reports | Partial | Detection is alert-only |
-| T3: Package tampering | Signatures, checksums | Implemented | Strong coverage |
+| T3: Package tampering | Signatures under root keys, freshness header, checksums | Implemented | Root key verification in Hex (Elixir/Mix). Rebar3 and Gleam verify the legacy RSA signature until their next releases |
 | T4: Account takeover | 2FA, OAuth, leaked password check, secret scanning, rate limiting | Implemented | 2FA optional for login |
 | T5: Documentation attacks | Origin separation, CSP, sandboxing | Implemented | Strong coverage |
 | T6: Registry compromise | Access control, monitoring | Implemented | Strong coverage |
